@@ -184,6 +184,32 @@ const MIGRATIONS = [
       CREATE INDEX IF NOT EXISTS entitlement_game_id ON entitlement (game_id);
       CREATE INDEX IF NOT EXISTS entitlement_gfn_title ON entitlement (gfn_title);
     `),
+  // What each Store has charged, one row per change (docs/adr/0007). It starts
+  // from the prices already known, which is as far back as anything here goes.
+  (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS price_history (
+      store            TEXT NOT NULL,
+      store_id         TEXT NOT NULL,
+      seen_at          TEXT NOT NULL,
+      currency         TEXT,
+      final_cents      INTEGER,
+      initial_cents    INTEGER,
+      discount_percent INTEGER,
+      PRIMARY KEY (store, store_id, seen_at)
+    )`);
+    db.exec(`INSERT OR IGNORE INTO price_history
+               SELECT store, store_id, fetched_at, currency, final_cents, initial_cents, discount_percent
+                 FROM catalogue_price WHERE final_cents IS NOT NULL`);
+  },
+  // How each price source's last refresh went. In the database because the
+  // daily refresh has to survive a restart without starting over.
+  (db) =>
+    db.exec(`CREATE TABLE IF NOT EXISTS price_refresh (
+      source       TEXT PRIMARY KEY,
+      attempted_at TEXT NOT NULL,
+      completed_at TEXT,
+      error        TEXT
+    )`),
 ];
 
 export function open(path = "data/library.db") {

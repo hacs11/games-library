@@ -68,38 +68,95 @@ function progress({ steps, together, finished }) {
 
 export const running = () => Object.fromEntries([...jobs].map(([name, job]) => [name, progress(job)]));
 
-// Resolving 185k Steam apps then pricing ~1,900 of them: minutes, not seconds,
-// so it is a button rather than part of any Sync. Each source is its own host
-// with its own limits, so they run together. GOG and Xbox need no login; Steam
-// and gg.deals are asked only when there is a Connection to ask with.
-export function refreshPrices(db) {
+// Every price source, in the order the Connect page names them. GOG and Xbox
+// need no login; Steam and gg.deals are asked only when there is a Connection
+// to ask with.
+const connectedSources = (db) =>
+  ["Steam", "GOG", "Xbox", "gg.deals"].filter(
+    (s) => (s !== "Steam" || credential(db, "steam")?.data) && (s !== "gg.deals" || credential(db, "ggdeals")?.data?.key),
+  );
+
+// How the last refresh of each source went, for the ones still connected.
+export const priceRefreshes = (db) =>
+  connectedSources(db).map((source) => ({
+    source,
+    ...db.prepare("SELECT attempted_at, completed_at, error FROM price_refresh WHERE source = ?").get(source),
+  }));
+
+// Notes when a source was asked and whether it finished. The error is thrown on
+// so the job reports it too.
+const recorded = (db, source, fn) => async () => {
+  db.prepare(
+    `INSERT INTO price_refresh (source, attempted_at) VALUES (?, ?)
+       ON CONFLICT (source) DO UPDATE SET attempted_at = excluded.attempted_at`,
+  ).run(source, new Date().toISOString());
+  try {
+    await fn();
+    db.prepare("UPDATE price_refresh SET completed_at = ?, error = NULL WHERE source = ?").run(new Date().toISOString(), source);
+  } catch (err) {
+    db.prepare("UPDATE price_refresh SET error = ? WHERE source = ?").run(err.message, source);
+    throw err;
+  }
+};
+
+// Resolving 185k Steam apps then pricing ~3,000 of them: minutes, not seconds,
+// so it runs in the background. Each source is its own host with its own
+// limits, so they run together. `only` names the sources to ask.
+export function refreshPrices(db, only = connectedSources(db)) {
   const steam = credential(db, "steam")?.data;
   const gg = credential(db, "ggdeals")?.data;
   // Steam's prices and gg.deals' Market Lows are both asked for by appid, so
   // both wait for the app list. If it fails, the ids from last time still do.
   let appIds;
+  const steps = {
+    Steam: async () => {
+      appIds = syncAppIds(db, steam);
+      try {
+        await appIds;
+      } finally {
+        await fetchPrices(db);
+      }
+    },
+    GOG: () => gog.syncCatalogue(db),
+    Xbox: () => xbox.syncCatalogue(db),
+    // A Market Low is not a Store price (docs/adr/0006), but it is fetched on
+    // the same press: 24 requests against an hourly-refreshed source.
+    "gg.deals": async () => {
+      await appIds?.catch(() => {}); // Steam's step reports it
+      await fetchMarketLows(db, gg);
+    },
+  };
   return start(
     "prices",
-    [
-      steam && ["Steam", async () => {
-        appIds = syncAppIds(db, steam);
-        try {
-          await appIds;
-        } finally {
-          await fetchPrices(db);
-        }
-      }],
-      ["GOG", () => gog.syncCatalogue(db)],
-      ["Xbox", () => xbox.syncCatalogue(db)],
-      // A Market Low is not a Store price (docs/adr/0006), but it is fetched on
-      // the same press: 24 requests against an hourly-refreshed source.
-      gg?.key && ["gg.deals", async () => {
-        await appIds?.catch(() => {}); // Steam's step reports it
-        await fetchMarketLows(db, gg);
-      }],
-    ].filter(Boolean),
+    connectedSources(db).filter((s) => only.includes(s)).map((s) => [s, recorded(db, s, steps[s])]),
     { together: true },
   );
+}
+
+const HOUR = 3_600_000;
+
+// Prices refresh once a day. One that failed or was cut short is tried again
+// after an hour, and only that one: GOG is a hundred requests, and need not be
+// asked again because Steam was rate limited.
+export const dueSources = (db, now = Date.now()) =>
+  priceRefreshes(db)
+    .filter((r) => {
+      // Finished means finished since it was last asked: one interrupted by a
+      // restart leaves no error, only an older completion.
+      const finished = !r.error && r.completed_at >= r.attempted_at;
+      return !r.attempted_at || now - Date.parse(r.attempted_at) >= (finished ? 24 : 1) * HOUR;
+    })
+    .map((r) => r.source);
+
+// Looks often and acts rarely: a Mac that slept through the hour catches up
+// soon after it wakes, which one 24-hour timer would not.
+export function refreshDaily(db, every = 10 * 60_000) {
+  const check = () => {
+    const due = dueSources(db);
+    if (due.length > 0) refreshPrices(db, due);
+  };
+  check();
+  return setInterval(check, every);
 }
 
 // One press works through everything still pending. fetchMetacritic stops when

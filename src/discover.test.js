@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { open, genreList } from "./db.js";
-import { discover, toggleWatch, watchCount } from "./discover.js";
+import { open, gameDetail, genreList } from "./db.js";
+import { discover, discoverDetail, toggleWatch, watchCount } from "./discover.js";
 import { saveCredential } from "./connection.js";
 import { syncGfn } from "./gfn.js";
 import { fetchMetacritic, pendingCount } from "./steam.js";
 import { syncStore } from "./sync.js";
 import { matchEntitlements } from "./match.js";
-import { discoverPage } from "./views.js";
+import { detailPanel, discoverPage } from "./views.js";
 
 const CLOUDGG = [
   { title: "Baldur's Gate 3", genres: ["ROLE_PLAYING"], variants: [{ id: "1", appStore: "STEAM" }, { id: "2", appStore: "GOG" }] },
@@ -191,4 +191,58 @@ test("a capped Discover grid says so and links to the rest, keeping the filters"
   const whole = discoverPage(discover(db, filters, 0).titles, { ...filters, limit: "all" }, 3);
   assert.doesNotMatch(whole, /Show all/);
   assert.doesNotMatch(whole, /showing/);
+});
+
+// docs/adr/0003: support belongs to the Entitlement, so a GOG copy of a title
+// that streams only from Steam leaves the Steam copy worth suggesting.
+test("a Game owned only on a Store it does not stream from is offered in its own view", () => {
+  const db = open(":memory:");
+  db.exec(`
+    INSERT INTO gfn_entry (title, norm_title, store, status) VALUES
+      ('Lana', 'lana', 'STEAM', 'AVAILABLE'), ('Streams', 'streams', 'STEAM', 'AVAILABLE'),
+      ('Doom', 'doom', 'GOG', 'AVAILABLE'), ('Doom', 'doom', 'STEAM', 'AVAILABLE'),
+      ('New', 'new', 'STEAM', 'AVAILABLE');
+    INSERT INTO game (id, title, norm_title) VALUES (1, 'Lana', 'lana'), (2, 'Streams', 'streams'), (3, 'Doom', 'doom');
+    INSERT INTO entitlement (store, store_game_id, store_title, game_id, first_seen, last_seen, gfn_status, gfn_title) VALUES
+      ('gog', '1', 'Lana', 1, '', '', NULL, NULL),
+      ('gog', '2', 'Streams', 2, '', '', NULL, NULL), ('steam', '3', 'Streams', 2, '', '', 'AVAILABLE', 'streams'),
+      ('gog', '4', 'DOOM (2016)', 3, '', '', NULL, NULL);
+  `);
+  const names = (filters) => discover(db, filters).titles.map((g) => g.title);
+  assert.deepEqual(names({}), ["New"], "it stays out of what you do not own");
+  assert.deepEqual(names({ elsewhere: true }), ["Lana"], "Doom is listed under GOG, where you own it: a missed badge, not a copy to buy");
+  assert.deepEqual(discover(db).tallies, { all: 1, sale: 0, low: 0, watch: 0, elsewhere: 1 });
+  toggleWatch(db, "lana");
+  assert.deepEqual(names({ watch: true }), ["Lana"], "starring it is asking for it");
+
+  const panel = (id) => {
+    const game = gameDetail(db, id);
+    return detailPanel({ ...game, catalogue: discoverDetail(db, game.norm_title) }, "/");
+  };
+  assert.match(panel(1), /Your GOG copy does not stream/);
+  assert.match(panel(1), /Streams if bought on/);
+  assert.match(panel(3), /may already stream/);
+});
+
+test("minimum discount and maximum price are about the Store the filter names", () => {
+  const db = open(":memory:");
+  db.exec(`
+    INSERT INTO gfn_entry (title, norm_title, store, status) VALUES
+      ('Both', 'both', 'STEAM', 'AVAILABLE'), ('Both', 'both', 'XBOX', 'AVAILABLE'), ('Unpriced', 'unpriced', 'STEAM', 'AVAILABLE');
+    INSERT INTO steam_app VALUES ('both', '1');
+    INSERT INTO xbox_app VALUES ('both', 'x');
+    INSERT INTO catalogue_price (store, store_id, final_cents, initial_cents, discount_percent, formatted, fetched_at) VALUES
+      ('steam', '1', 500, 1000, 50, 'A$ 5.00', ''), ('xbox', 'x', 1000, 1000, 0, 'A$10.00', '');
+  `);
+  const names = (filters) => discover(db, filters).titles.map((g) => g.title);
+  assert.deepEqual(names({ minDiscount: 50, maxPrice: 5 }), ["Both"], "both limits are inclusive, and no price is not a low one");
+  assert.deepEqual(names({ store: "XBOX", maxPrice: 5 }), []);
+  assert.deepEqual(names({ store: "XBOX", minDiscount: 50 }), []);
+});
+
+test("a Game no Store reports playtime for is not called never played", () => {
+  const panel = (playtime_minutes) => detailPanel({ id: 1, title: "X", entitlements: [], playtime_minutes }, "/");
+  assert.doesNotMatch(panel(null), /played/);
+  assert.match(panel(0), /Never played/);
+  assert.match(panel(20), /20 min played/);
 });

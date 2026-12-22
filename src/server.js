@@ -11,7 +11,8 @@ import { syncStore } from "./sync.js";
 import { syncGfn } from "./gfn.js";
 import { confirmMatch, mergeGames, settleArrivals } from "./settle.js";
 import { pendingCount } from "./steam.js";
-import { failures, queue, refreshPrices, refreshScores, running, start } from "./refresh.js";
+import { failures, priceRefreshes, queue, refreshDaily, refreshPrices, refreshScores, running, start } from "./refresh.js";
+import { priceHistory } from "./history.js";
 import { discoverFilters, libraryFilters, qs } from "./page.js";
 import * as gog from "./gog.js";
 import * as epic from "./epic.js";
@@ -40,6 +41,24 @@ async function body(req) {
 const page = (title, content, path, extra = {}) =>
   layout(title, content, { path, pending: unmatched(db).length, ...extra });
 
+// What the Library panel shows: the Game, what its price has done, and — where
+// none of your copies stream — the Stores one would stream from.
+const libraryPanel = (id) => {
+  const game = gameDetail(db, id);
+  if (!game) return null;
+  const streams = game.entitlements.some((e) => e.gfn_status === "AVAILABLE");
+  return {
+    ...game,
+    history: priceHistory(db, game.norm_title, game.entitlements),
+    catalogue: streams ? null : discoverDetail(db, game.norm_title),
+  };
+};
+
+const cataloguePanel = (title) => {
+  const item = discoverDetail(db, title);
+  return item && { ...item, history: priceHistory(db, item.norm_title) };
+};
+
 const entitlementCounts = () =>
   Object.fromEntries(
     db.prepare("SELECT store, count(*) c FROM entitlement GROUP BY store").all().map((r) => [r.store, r.c]),
@@ -54,7 +73,7 @@ const routes = {
     const cookie = /view=(grid|rows)/.exec(req.headers.cookie ?? "")?.[1];
     const view = p.get("view") === "rows" || (!p.get("view") && cookie === "rows") ? "rows" : "grid";
 
-    const selected = p.get("game") ? gameDetail(db, p.get("game")) : null;
+    const selected = p.get("game") ? libraryPanel(p.get("game")) : null;
     const closeHref = `/${qs(filters, { view })}`;
     // The page's own script asks for just the panel, so opening and closing
     // one swaps a fragment instead of re-rendering the whole list.
@@ -80,6 +99,16 @@ const routes = {
     res.writeHead(200, { "content-type": "text/css; charset=utf-8", "cache-control": "max-age=3600" }).end(css);
   },
 
+  ...Object.fromEntries(
+    ["inter-latin.woff2", "inter-latin-ext.woff2"].map((file) => [
+      `GET /${file}`,
+      async (_req, res) => {
+        const font = await readFile(new URL(`../static/${file}`, import.meta.url));
+        res.writeHead(200, { "content-type": "font/woff2", "cache-control": "max-age=31536000, immutable" }).end(font);
+      },
+    ]),
+  ),
+
   "GET /connect": (_req, res) =>
     html(
       res,
@@ -91,6 +120,7 @@ const routes = {
           ...entitlementCounts(),
           gfn: db.prepare("SELECT count(*) c FROM gfn_entry").get().c,
           prices: priceCounts(db),
+          refreshes: priceRefreshes(db),
         }),
         "/connect",
       ),
@@ -102,7 +132,7 @@ const routes = {
     const filters = discoverFilters(req.url);
     // Same shape as the Library panel: its own URL, so it is linkable and the
     // back button closes it.
-    const selected = p.get("title") ? discoverDetail(db, p.get("title")) : null;
+    const selected = p.get("title") ? cataloguePanel(p.get("title")) : null;
     if (req.headers["x-panel"]) return html(res, discoverPanel(selected, `/discover${qs(filters)}`));
     const { titles, total, tallies } = discover(db, filters, filters.limit ? 0 : 200);
     html(
@@ -277,4 +307,7 @@ export function handle(req, res) {
   });
 }
 
-if (import.meta.main) createServer(handle).listen(3000, () => console.log("http://localhost:3000"));
+if (import.meta.main) {
+  createServer(handle).listen(3000, () => console.log("http://localhost:3000"));
+  refreshDaily(db);
+}

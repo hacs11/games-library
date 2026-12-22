@@ -1,3 +1,5 @@
+import { cutShort } from "./sweep.js";
+
 // gg.deals aggregates prices across 60+ stores and keyshops, keyed by Steam
 // appid. Its free tier names no store, so what comes back is a Market Low — a
 // cheapest-anywhere figure that sits beside the per-store prices and is never
@@ -34,6 +36,7 @@ export async function fetchMarketLows(db, { key, region = "au" }, { delay = 1200
 
   const now = new Date().toISOString();
   let priced = 0;
+  let answered = 0;
   for (let i = 0; i < appids.length; i += 100) {
     const batch = appids.slice(i, i + 100);
     if (i > 0) await new Promise((r) => setTimeout(r, delay));
@@ -43,11 +46,13 @@ export async function fetchMarketLows(db, { key, region = "au" }, { delay = 1200
     );
     // Every request here carries the same key to the same host, so a failure is
     // not a flaky batch — it is the whole sweep, and it should say so. A 429 is
-    // the exception: keep what landed and let the next press pick up the rest.
+    // the exception: keep what landed, and say how far it got.
     if (res.status === 429) break;
     if (!res.ok) throw new Error(`gg.deals returned ${res.status} ${res.statusText}`);
 
     const { data } = await res.json().catch(() => ({}));
+    if (!data) throw new Error("gg.deals returned an unexpected response");
+    answered += batch.length;
     for (const appid of batch) {
       // A null entry means gg.deals does not know the appid. It is recorded as
       // a row of nulls all the same, so the answer is not re-asked blind.
@@ -66,5 +71,6 @@ export async function fetchMarketLows(db, { key, region = "au" }, { delay = 1200
       if (p?.currentRetail != null || p?.currentKeyshops != null) priced++;
     }
   }
+  if (answered < appids.length) throw new Error(cutShort("gg.deals", answered, appids.length));
   return { asked: appids.length, priced };
 }

@@ -9,7 +9,7 @@ const number = (v) => Number(v) || 0;
 const limit = (v) => (v === "all" ? "all" : "");
 
 const LIBRARY = { q: text, store: text, genre: text, studio: text, sort: text, minScore: number, gfn: flag, all: flag, limit };
-const DISCOVER = { q: text, store: text, sale: flag, low: flag, watch: flag, sort: text, genre: text, studio: text, minScore: number, limit };
+const DISCOVER = { q: text, store: text, sale: flag, low: flag, watch: flag, elsewhere: flag, sort: text, genre: text, studio: text, minScore: number, minDiscount: number, maxPrice: number, limit };
 
 const read = (shape) => (url) => {
   const p = new URL(url, "http://x").searchParams;

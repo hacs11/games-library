@@ -1,6 +1,8 @@
 import { CATALOGUES } from "./sweep.js";
 
-// GeForce NOW games you do not own, where you could buy them and for how much.
+// GeForce NOW games you cannot stream yet, where you could buy them and for how
+// much: the ones you do not own, and the ones you own only on a Store they do
+// not stream from.
 
 // Cheapest and biggest-saving sorts put the unpriced titles last: a title with
 // no price is not a bargain, it is an unknown.
@@ -93,6 +95,19 @@ const MARKET_JOIN = `LEFT JOIN steam_app ma ON ma.norm_title = g.norm_title
          LEFT JOIN gfn_entry mn ON mn.norm_title = g.norm_title AND mn.steam_appid IS NOT NULL
          LEFT JOIN market_low ml ON ml.appid = coalesce(ma.appid, mn.steam_appid)`;
 
+// Games you own on no Store GeForce NOW streams them from. Support belongs to
+// the Entitlement (docs/adr/0003), so owning it on GOG does not make the Steam
+// copy that streams any less of a suggestion. A title the catalogue lists under
+// a Store you do own it on is left out: that is a badge the title match missed,
+// not a copy to buy.
+const OWNED_ELSEWHERE = `SELECT o.norm_title FROM game o
+             WHERE o.is_game = 1
+               AND NOT EXISTS (
+                 SELECT 1 FROM game s JOIN entitlement e ON e.game_id = s.id
+                  WHERE s.norm_title = o.norm_title
+                    AND (e.gfn_status = 'AVAILABLE'
+                         OR EXISTS (SELECT 1 FROM gfn_entry v WHERE v.norm_title = o.norm_title AND v.store = upper(e.store))))`;
+
 // One row per catalogue title, for the grid and the panel alike.
 const titles = (extra = "") => `SELECT g.norm_title,
               min(g.title) AS title,
@@ -101,6 +116,8 @@ const titles = (extra = "") => `SELECT g.norm_title,
               max(g.publisher) AS studio,
               group_concat(DISTINCT g.store) AS stores,
               EXISTS (SELECT 1 FROM watchlist w WHERE w.norm_title = g.norm_title) AS watched,
+              (SELECT group_concat(DISTINCT e.store) FROM game o JOIN entitlement e ON e.game_id = o.id
+                WHERE o.norm_title = g.norm_title AND o.is_game = 1) AS owned_on,
               ${PRICE_COLUMNS},
               ${RATING_COLUMNS},
               ${extra}
@@ -133,16 +150,25 @@ function readable(r) {
     at_retail_low: !!r.at_retail_low,
     best_discount: r.best_discount || null,
     watched: !!r.watched,
+    owned_on: r.owned_on?.split(",").sort() ?? [],
   };
 }
 
-// The three quick views. Each is counted on its own under every other filter,
-// so a number is what clicking it alone would show — and on sale under a Store
+// The quick views. Each is counted on its own under every other filter, so a
+// number is what clicking it alone would show — and on sale under a Store
 // filter is on sale at that Store, because best_discount is already picked().
 const VIEWS = {
   sale: (t) => t.best_discount > 0,
   low: (t) => t.at_retail_low,
   watch: (t) => t.watched,
+  elsewhere: (t) => t.owned_on.length > 0,
+};
+
+// Games you already own somewhere stay out of the way unless they are what was
+// asked for — or were starred, which is asking.
+const show = (all, views) => {
+  const on = Object.keys(VIEWS).filter((view) => views[view]);
+  return all.filter((t) => (views.elsewhere || views.watch || !VIEWS.elsewhere(t)) && on.every((view) => VIEWS[view](t)));
 };
 
 // Everything the Discover page shows, from one query: the titles (`limit` 0 for
@@ -150,14 +176,14 @@ const VIEWS = {
 //
 // The NVIDIA appid rows are excluded: they are a Steam-only supplement to the
 // same catalogue and would double every Steam entry.
-export function discover(db, { q = "", store = "", sort = "", genre = "", studio = "", minScore = 0, ...views } = {}, limit = 0) {
+export function discover(db, { q = "", store = "", sort = "", genre = "", studio = "", minScore = 0, minDiscount = 0, maxPrice = 0, ...views } = {}, limit = 0) {
   const all = db
     .prepare(
       `${titles()}
         WHERE g.steam_appid IS NULL
           AND g.store IS NOT NULL
           AND g.store NOT IN ('NONE', 'UNKNOWN')
-          AND g.norm_title NOT IN (SELECT norm_title FROM game)
+          AND (g.norm_title NOT IN (SELECT norm_title FROM game) OR g.norm_title IN (${OWNED_ELSEWHERE}))
           AND g.norm_title NOT IN (SELECT gfn_title FROM entitlement WHERE gfn_title IS NOT NULL)
           AND (:q = '' OR g.title LIKE '%' || :q || '%')
           AND (:store = '' OR EXISTS (SELECT 1 FROM gfn_entry s WHERE s.norm_title = g.norm_title AND s.store = :store))
@@ -168,15 +194,18 @@ export function discover(db, { q = "", store = "", sort = "", genre = "", studio
         ORDER BY ${DISCOVER_SORTS[sort] ?? ""} min(g.title) COLLATE NOCASE`,
     )
     .all({ q, store, genre, studio, minScore: Number(minScore) || 0 })
-    .map(readable);
+    .map(readable)
+    // best_discount and best_price are already picked(), so with a Store filter
+    // on these too are about that Store. An unpriced title is under no price.
+    .filter((t) => (!minDiscount || t.best_discount >= minDiscount) && (!maxPrice || (t.best_price !== null && t.best_price <= maxPrice * 100)));
 
-  const matching = Object.entries(VIEWS).reduce((left, [view, holds]) => (views[view] ? left.filter(holds) : left), all);
+  const matching = show(all, views);
   return {
     titles: limit > 0 ? matching.slice(0, limit) : matching,
     total: matching.length,
     tallies: {
-      all: all.length,
-      ...Object.fromEntries(Object.entries(VIEWS).map(([view, holds]) => [view, all.filter(holds).length])),
+      all: show(all, {}).length,
+      ...Object.fromEntries(Object.keys(VIEWS).map((view) => [view, show(all, { [view]: true }).length])),
     },
   };
 }

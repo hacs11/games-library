@@ -1,6 +1,7 @@
 import { AUTH_URL as GOG_AUTH_URL } from "./gog.js";
 import { AUTH_URL as EPIC_AUTH_URL } from "./epic.js";
 import { qs } from "./page.js";
+import { historySection } from "./history-view.js";
 
 const esc = (s) =>
   String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -72,6 +73,7 @@ export const layout = (title, body, { path = "/", pending = 0, panel = "" } = {}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} — Games Library</title>
+<link rel="preload" href="/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/nocturne.css">
 <style>
   body { padding-bottom: 64px; }
@@ -123,7 +125,7 @@ export const layout = (title, body, { path = "/", pending = 0, panel = "" } = {}
     color: color-mix(in srgb, var(--color-text) 75%, transparent); background: transparent;
   }
   .gfn-toggle.on { border-color: #5d8a2c; color: #a3d95a; background: #1d2a14; }
-  .quick-views { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .quick-views { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
   .quick-view {
     display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; text-decoration: none; color: inherit;
     border-radius: var(--radius-md); background: var(--color-surface); box-shadow: var(--shadow-sm);
@@ -133,6 +135,7 @@ export const layout = (title, body, { path = "/", pending = 0, panel = "" } = {}
   .quick-view strong { display: flex; align-items: center; gap: 8px; font-size: 26px; font-weight: 500; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
   .quick-view > span { font-size: 13px; color: color-mix(in srgb, var(--color-text) 62%, transparent); }
   .quick-view.on > span { color: var(--color-accent-300); }
+  @media (max-width: 960px) { .quick-views { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (max-width: 720px) { .quick-views { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .discover-filters .search-wrap { max-width: none; }
   .discover-summary {
@@ -161,6 +164,9 @@ export const layout = (title, body, { path = "/", pending = 0, panel = "" } = {}
     box-shadow: var(--shadow-sm); overflow: hidden; display: grid; place-items: center;
   }
   .cover img { width: 100%; height: 100%; object-fit: cover; }
+  /* GeForce NOW's key art is square with the title across it, so a portrait
+     frame cuts the ends off the name. */
+  .cover.square { aspect-ratio: 1; }
   .cover-mono { font-size: 30px; font-weight: 600; color: var(--color-neutral-700); }
   .cover-word { position: absolute; bottom: 7px; left: 8px; font-size: 9px; letter-spacing: 0.09em; text-transform: uppercase; color: var(--color-neutral-800); }
   .gfn-badge {
@@ -256,6 +262,19 @@ export const layout = (title, body, { path = "/", pending = 0, panel = "" } = {}
   .own-mark { width: 26px; height: 26px; border-radius: 6px; display: grid; place-items: center; box-shadow: inset 0 0 0 1px var(--color-neutral-800); flex: none; }
   .own-detail { margin-left: auto; font-size: 11px; color: color-mix(in srgb, var(--color-text) 42%, transparent); }
   .gfn-row { display: flex; align-items: center; gap: 9px; padding: 10px 12px; border-radius: 8px; background: var(--color-bg); font-size: 13px; }
+  .history-row { padding: 10px 12px; border-radius: 8px; background: var(--color-bg); margin-bottom: 6px; }
+  .history-head { display: flex; align-items: baseline; gap: 8px; font-size: 13px; }
+  .history-head svg { align-self: center; }
+  .history-figures { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .history-chart { display: block; width: 100%; height: 44px; margin-top: 6px; overflow: visible; }
+  .history-chart path { fill: none; stroke: var(--color-accent-400); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  .history-chart line { stroke: var(--color-neutral-800); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .history-chart rect { fill: transparent; }
+  .history-chart rect:hover { fill: color-mix(in srgb, var(--color-text) 10%, transparent); }
+  .history-span { display: flex; justify-content: space-between; padding: 0 12px; font-size: 11px; }
+  .history-log { margin-top: 10px; font-size: 12px; }
+  .history-log summary { cursor: pointer; color: var(--color-accent); }
+  .history-log td, .history-log th { padding: 4px 8px 4px 0; text-align: left; font-variant-numeric: tabular-nums; }
   .panel-actions { display: flex; gap: 8px; margin-top: 24px; }
   .stat-band { display: flex; flex-wrap: wrap; gap: 12px; margin: 22px 0 26px; }
   .stat-band .card { flex: 1 1 180px; }
@@ -380,7 +399,7 @@ const coverArt = (g, cls = "cover", mono = 30) =>
     g.cover_url
       ? `<img src="${esc(g.cover_url)}" alt="" loading="lazy">`
       : `<span class="cover-mono" style="font-size:${mono}px">${esc(initials(g.title))}</span>${
-          cls === "cover" ? `<span class="cover-word">cover</span>` : ""
+          cls.startsWith("cover") ? `<span class="cover-word">cover</span>` : ""
         }`
   }`;
 
@@ -402,7 +421,13 @@ const scoreTitle = (g) =>
     ? `Metacritic ${g.rating}`
     : `IGDB critic aggregate ${g.rating}, from ${g.rating_source?.split(":")[1] ?? "?"} reviews`;
 
-const hours = (mins) => (mins ? `${Math.round(mins / 60)} h played` : "Never played");
+// Only a Store that reports playtime can say a Game was never played: GOG, Epic
+// and Xbox send none, and unknown is not zero.
+const hours = (mins) => {
+  if (mins == null) return "";
+  if (mins === 0) return "Never played";
+  return mins < 60 ? `${mins} min played` : `${Math.round(mins / 60)} h played`;
+};
 
 // A studio list runs to hundreds of names, which is unreadable as a <select>.
 // A datalist is the same markup cost but types ahead, and an unknown name just
@@ -428,6 +453,7 @@ ${title("Library", {
       : `${games.length} of ${total} titles`,
 })}
 <form class="filters" method="get" action="/">
+  ${filters.gfn ? `<input type="hidden" name="gfn" value="1">` : ""}
   ${filters.limit ? `<input type="hidden" name="limit" value="${esc(filters.limit)}">` : ""}
   <span class="search-wrap">
     ${icon("search", 15)}
@@ -551,9 +577,11 @@ export const detailPanel = (game, closeHref) => {
     ${
       streamable.length
         ? `<span style="color:#a3d95a">Confirmed streamable via ${streamable.map((e) => esc(STORE_NAMES[e.store] ?? e.store)).join(", ")}</span>`
-        : `<span class="muted">Not found in the GeForce NOW catalogue</span>`
+        : `<span class="muted">${esc(notStreaming(game))}</span>`
     }
   </div>
+  ${streamable.length ? "" : streamsFrom(game.catalogue)}
+  ${historySection(game.history, { epic: game.entitlements.some((e) => e.store === "epic") })}
   <div class="panel-actions">
     ${
       streamable.length
@@ -565,6 +593,26 @@ export const detailPanel = (game, closeHref) => {
   </div>
 </aside>`;
 };
+
+// Why a Game you own shows no GeForce NOW badge. "Not found" is only true when
+// the catalogue does not have the title at all.
+const notStreaming = ({ entitlements, catalogue }) => {
+  if (!catalogue) return "Not found in the GeForce NOW catalogue";
+  const listed = catalogue.stores.map((s) => CATALOGUE_STORES[s] ?? s);
+  const mine = [...new Set(entitlements.map((e) => e.store))];
+  const names = (stores) => stores.map((s) => STORE_NAMES[s] ?? s).join(" or ");
+  const same = mine.filter((s) => listed.includes(s));
+  return same.length
+    ? `The catalogue has this title on ${names(same)}, but your copy goes by another name there, so it may already stream. Check before buying another.`
+    : `Your ${names(mine)} copy does not stream. GeForce NOW has it on another store.`;
+};
+
+const streamsFrom = (item) =>
+  item
+    ? `<h6 style="margin-top:20px">Streams if bought on</h6>
+  ${storeRows(item)}
+  <p class="muted" style="font-size:11px;margin:8px 0 0">Matched by title, so check it is the same game and edition.</p>`
+    : "";
 
 // Only Steam gives us an id that resolves to a product page; the others get a
 // store search for the title, which is better than a dead link.
@@ -669,27 +717,41 @@ const SCORE_STEPS = [0, 50, 60, 70, 75, 80, 85, 90];
 const count = (n) => (n == null ? "–" : n.toLocaleString("en-AU"));
 
 // A quick view is one toggle filter shown with how many titles it holds;
-// "Everything" is all three off.
+// "Everything" is all of them off.
+const QUICK_VIEWS = ["sale", "low", "watch", "elsewhere"];
 const quickView = (filters, key, n, label, extra = "") => {
-  const on = key ? filters[key] : !filters.sale && !filters.low && !filters.watch;
-  const href = key ? qs({ ...filters, [key]: !filters[key] }) : qs({ ...filters, sale: false, low: false, watch: false });
+  const off = Object.fromEntries(QUICK_VIEWS.map((k) => [k, false]));
+  const on = key ? filters[key] : !QUICK_VIEWS.some((k) => filters[k]);
+  const href = key ? qs({ ...filters, [key]: !filters[key] }) : qs({ ...filters, ...off });
   return `<a class="quick-view${on ? " on" : ""}" href="/discover${href}"${on ? ` aria-current="true"` : ""}${extra}>
     <strong>${count(n)}${key === "low" ? ` <span class="low-badge">ATL</span>` : ""}</strong>
     <span>${label}</span>
   </a>`;
 };
 
+// A number filter offered as steps. A value from a typed URL joins the list
+// rather than being silently shown as "any".
+const stepFilter = (name, label, any, steps, value, text) => `<select class="input" name="${name}" aria-label="${label}" style="min-width:130px">
+    <option value="">${any}</option>
+    ${[...new Set([...steps, value || steps[0]])]
+      .sort((a, b) => a - b)
+      .map((v) => `<option value="${v}"${value === v ? " selected" : ""}>${esc(text(v))}</option>`)
+      .join("")}
+  </select>`;
+
 export const discoverPage = (games, filters = {}, total = 0, tallies = {}, genres = [], studios = []) => `
-${title("Discover", { count: "GeForce NOW · Australia · not owned" })}
+${title("Discover", { count: `GeForce NOW · Australia · ${filters.elsewhere ? "owned on a store that does not stream it" : "not owned"}` })}
 <nav class="quick-views" aria-label="Quick views">
   ${quickView(filters, "", tallies.all ?? total, "Everything that streams")}
   ${quickView(filters, "sale", tallies.sale, "On sale now")}
   ${quickView(filters, "low", tallies.low, "At an all-time low",
     ` title="The cheapest retail price anywhere is at its all-time low. gg.deals doesn't say which store — check it streams."`)}
   ${quickView(filters, "watch", tallies.watch, "On your watchlist")}
+  ${quickView(filters, "elsewhere", tallies.elsewhere, "Own it, can't stream it",
+    ` title="You own these on a store GeForce NOW does not stream them from, but it does stream another store's copy."`)}
 </nav>
 <form class="filters discover-filters" method="get" action="/discover" onchange="this.requestSubmit()">
-  ${["sale", "low", "watch"].map((k) => (filters[k] ? `<input type="hidden" name="${k}" value="1">` : "")).join("")}
+  ${QUICK_VIEWS.map((k) => (filters[k] ? `<input type="hidden" name="${k}" value="1">` : "")).join("")}
   ${filters.limit ? `<input type="hidden" name="limit" value="${esc(filters.limit)}">` : ""}
   <span class="search-wrap">
     ${icon("search", 15)}
@@ -715,6 +777,8 @@ ${title("Discover", { count: "GeForce NOW · Australia · not owned" })}
       .map((v) => `<option value="${v}"${(Number(filters.minScore) || 0) === v ? " selected" : ""}>${v ? `Score ${v}+` : "Any score"}</option>`)
       .join("")}
   </select>
+  ${stepFilter("minDiscount", "Minimum discount", "Any discount", [25, 50, 75, 90], filters.minDiscount, (v) => `${v}% off or more`)}
+  ${stepFilter("maxPrice", "Maximum price", "Any price", [5, 10, 20, 40], filters.maxPrice, (v) => `A$${v} or less`)}
   <select class="input" name="sort" aria-label="Sort" style="min-width:150px">
     <option value="">A–Z</option>
     <option value="discount"${filters.sort === "discount" ? " selected" : ""}>Biggest discount</option>
@@ -743,13 +807,15 @@ ${
     : ""
 }`;
 
+const ownedOn = (item) => item.owned_on.map((s) => STORE_NAMES[s] ?? s).join(" and ");
+
 // The Library's tile, with what Discover knows instead of what ownership knows:
 // every one of these streams, so GFN is a given rather than a badge worth
 // earning, the discount takes the score's corner, and the score moves left.
 const discoverTile = (g, filters) => `<div class="tile-wrap">
 ${ribbonForm(g, `/discover${qs(filters)}`)}
 <a class="tile" data-keep-scroll href="/discover${qs({ ...filters, title: g.norm_title })}">
-  ${coverArt(g)}
+  ${coverArt(g, "cover square")}
     ${g.rating != null ? `<span class="score-badge" style="right:auto;left:7px" title="Metacritic ${g.rating}">${g.rating}</span>` : ""}
     <span class="deal-stack">
       ${g.at_retail_low ? `<span class="low-badge" title="Cheapest retail price anywhere is at its all-time low — gg.deals does not say which store, so check it streams">ATL</span>` : ""}
@@ -758,6 +824,7 @@ ${ribbonForm(g, `/discover${qs(filters)}`)}
   </div>
   <span class="tile-title">${esc(g.title)}</span>
   <span class="tile-genres">${esc((g.genres ?? "").split(", ").slice(0, 3).join(", "))}</span>
+  ${g.owned_on.length ? `<span class="tile-genres" style="color:var(--color-accent-300)">You own it on ${esc(ownedOn(g))}</span>` : ""}
   ${g.prices.length ? `<span class="pills">${priceTags(g.prices)}</span>` : ""}
   <span class="pills">${g.stores
     .map((s) => storePill({ store: CATALOGUE_STORES[s] ?? s }))
@@ -808,34 +875,10 @@ const marketLow = (item) => {
   )}" target="_blank" rel="noopener">gg.deals</a>.</p>`;
 };
 
-// The Discover panel is keyed by normalised title, not a Game id: these are
-// catalogue entries you do not own, so there is no Game row behind them.
-export const discoverPanel = (item, closeHref) => {
-  if (!item) return "";
-  const cheapest = item.prices.toSorted((a, b) => (a.cents ?? Infinity) - (b.cents ?? Infinity));
-  return `
-<a class="scrim" data-keep-scroll href="${esc(closeHref)}" aria-label="Close"></a>
-<aside class="panel" role="dialog" aria-modal="true" aria-label="${esc(item.title)}">
-  <div class="panel-close"><a class="btn btn-secondary btn-icon" data-close data-keep-scroll href="${esc(closeHref)}" aria-label="Close">${icon("x", 15)}</a></div>
-  <div class="cover" style="width:132px">${
-    item.cover_url
-      ? `<img src="${esc(item.cover_url)}" alt="">`
-      : `<span class="cover-mono" style="font-size:26px">${esc(initials(item.title))}</span>`
-  }</div>
-  <h3>${esc(item.title)}</h3>
-  <div class="panel-meta">${[item.studio, item.year].filter(Boolean).map((v) => `${esc(String(v))} · `).join("")}Not owned${
-    item.rating != null
-      ? ` · ${item.rating_url ? `<a href="${esc(item.rating_url)}" target="_blank" rel="noopener">${item.rating} Metacritic</a>` : `${item.rating} Metacritic`}`
-      : ""
-  }${item.best_discount > 0 ? ` · on sale, up to −${item.best_discount}%` : ""}</div>
-  <div class="panel-tags">${(item.genres ?? "")
-    .split(", ")
-    .filter(Boolean)
-    .map((t) => `<span class="tag tag-neutral">${esc(t)}</span>`)
-    .join("")}</div>
-  <hr>
-  <h6>Buy it on</h6>
-  ${item.stores
+// The Stores GeForce NOW streams a title from, each with its price where one is
+// known. Both panels say this the same way.
+const storeRows = (item) =>
+  item.stores
     .map((raw) => {
       const store = CATALOGUE_STORES[raw] ?? raw;
       const price = item.prices.find((p) => p.store === store);
@@ -849,13 +892,43 @@ export const discoverPanel = (item, closeHref) => {
     }</span>
   </div>`;
     })
-    .join("")}
+    .join("");
+
+// The Discover panel is keyed by normalised title, not a Game id: these are
+// catalogue entries you do not own, so there is no Game row behind them.
+export const discoverPanel = (item, closeHref) => {
+  if (!item) return "";
+  const cheapest = item.prices.toSorted((a, b) => (a.cents ?? Infinity) - (b.cents ?? Infinity));
+  return `
+<a class="scrim" data-keep-scroll href="${esc(closeHref)}" aria-label="Close"></a>
+<aside class="panel" role="dialog" aria-modal="true" aria-label="${esc(item.title)}">
+  <div class="panel-close"><a class="btn btn-secondary btn-icon" data-close data-keep-scroll href="${esc(closeHref)}" aria-label="Close">${icon("x", 15)}</a></div>
+  <div class="cover square" style="width:132px">${
+    item.cover_url
+      ? `<img src="${esc(item.cover_url)}" alt="">`
+      : `<span class="cover-mono" style="font-size:26px">${esc(initials(item.title))}</span>`
+  }</div>
+  <h3>${esc(item.title)}</h3>
+  <div class="panel-meta">${[item.studio, item.year].filter(Boolean).map((v) => `${esc(String(v))} · `).join("")}${item.owned_on?.length ? `Owned on ${esc(ownedOn(item))}` : "Not owned"}${
+    item.rating != null
+      ? ` · ${item.rating_url ? `<a href="${esc(item.rating_url)}" target="_blank" rel="noopener">${item.rating} Metacritic</a>` : `${item.rating} Metacritic`}`
+      : ""
+  }${item.best_discount > 0 ? ` · on sale, up to −${item.best_discount}%` : ""}</div>
+  <div class="panel-tags">${(item.genres ?? "")
+    .split(", ")
+    .filter(Boolean)
+    .map((t) => `<span class="tag tag-neutral">${esc(t)}</span>`)
+    .join("")}</div>
+  <hr>
+  <h6>Buy it on</h6>
+  ${storeRows(item)}
   ${
     item.prices.length < item.stores.length
       ? `<p class="muted" style="font-size:11px;margin:10px 0 0">Only Steam, GOG and Xbox publish prices we can read. The rest stream all the same.</p>`
       : ""
   }
   ${marketLow(item)}
+  ${historySection(item.history, { epic: item.stores.includes("EPIC") })}
   <h6 style="margin-top:20px">GeForce NOW</h6>
   <div class="gfn-row">
     <span style="color:#a3d95a">${icon("lightning", 15)}</span>
@@ -974,6 +1047,16 @@ const failureNote = (failures = []) =>
         .join("")}</div>`
     : "";
 
+// Each price source on its own line, because they finish — and fail — alone.
+const refreshNote = (refreshes) => `<div role="status" style="font-size:12px;margin:0 0 10px">${refreshes
+  .map(
+    (r) =>
+      `<div${r.error ? ` style="color:var(--color-accent-200)"` : ` class="muted"`}>${esc(r.source)}: ${
+        r.completed_at ? `last complete refresh ${esc(ago(r.completed_at).replace("synced ", ""))}` : "no complete refresh yet"
+      }${r.error ? `. Last try: ${esc(r.error)}` : ""}</div>`,
+  )
+  .join("")}</div>`;
+
 const connectCard = ({ store, label, row, counts = "", body, action }) => `
 <div class="card elev-sm">
   <div class="connect-row">
@@ -1001,6 +1084,7 @@ const secretField = (label, name, saved) =>
 
 export const connectPage = (rows, pendingScores = 0, ratings = {}, counts = {}) => {
   const running = counts.running ?? {};
+  const refreshes = counts.refreshes ?? [];
   const by = (s) => rows.find((r) => r.store === s);
   const data = (s) => {
     const r = by(s);
@@ -1067,7 +1151,9 @@ ${connectCard({
   label: "Catalogue prices",
   row: {
     status: PRICE_STORES.some((s) => counts.prices?.[s]?.priced) ? "connected" : undefined,
-    last_synced_at: counts.prices?.fetched,
+    // The source that has gone longest without finishing dates the whole card:
+    // one fresh row must not make the rest look current.
+    last_synced_at: refreshes.length ? refreshes.map((r) => r.completed_at ?? "").sort()[0] : counts.prices?.fetched,
   },
   counts: PRICE_STORES.some((s) => counts.prices?.[s]?.priced)
     ? [
@@ -1080,7 +1166,7 @@ ${connectCard({
   action: running.prices
     ? jobBar("prices", running.prices)
     : `<form class="inline" method="post" action="/prices"><button class="btn btn-secondary" style="font-size:12px">Refresh prices</button></form>`,
-  body: `${failureNote(counts.failures?.prices)}<p class="intro" style="margin:0 0 10px">Steam, GOG and Xbox prices in AUD for the Discover catalogue, resolved by title against each store's own catalogue. Xbox covers Play Anywhere titles only, the same rule your Xbox library follows. Epic publishes a list price but no discount, so its titles show no price. Takes a couple of minutes.</p>
+  body: `${refreshes.length ? refreshNote(refreshes) : failureNote(counts.failures?.prices)}<p class="intro" style="margin:0 0 10px">Steam, GOG and Xbox prices in AUD for the Discover catalogue, resolved by title against each store's own catalogue. Xbox covers Play Anywhere titles only, the same rule your Xbox library follows. Epic publishes a list price but no discount, so its titles show no price. Prices refresh by themselves once a day while the app is running, and every change is kept as price history.</p>
   <form method="post" action="/connect/ggdeals">
     <p class="intro" style="margin:0 0 8px">A <a href="https://gg.deals/api/" target="_blank" rel="noopener">gg.deals</a> key adds a market low — cheapest anywhere and its all-time low — to the detail panel, including for titles no store here prices. It names no store, so it is never one of the store prices above. Free for personal use; generate a key in your gg.deals settings.</p>
     ${secretField("gg.deals API key", "key", data("ggdeals").key)}
