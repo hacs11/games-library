@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { open, saveCredential } from "./db.js";
+import { open } from "./db.js";
+import { saveCredential } from "./connection.js";
 import { syncGfn } from "./gfn.js";
 import { syncStore } from "./sync.js";
 

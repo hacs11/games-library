@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { open, saveCredential, credential } from "./db.js";
+import { open } from "./db.js";
+import { saveCredential, credential } from "./connection.js";
 import { extractCode, fetchOwnedGames } from "./epic.js";
 
 const future = () => new Date(Date.now() + 3600_000).toISOString();

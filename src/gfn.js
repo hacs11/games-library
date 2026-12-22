@@ -1,5 +1,6 @@
 import { normaliseTitle } from "./match.js";
 import { replaceAll } from "./db.js";
+import { failed, succeeded } from "./connection.js";
 
 // Pentanet's own catalogue for the Australian GeForce NOW alliance region.
 // NVIDIA's static "supported-public-game-list" file was used first and is
@@ -25,6 +26,15 @@ async function page(n) {
 }
 
 export async function syncGfn(db) {
+  try {
+    return await sync(db);
+  } catch (err) {
+    failed(db, "gfn", err);
+    throw err;
+  }
+}
+
+async function sync(db) {
   // Pages are zero-indexed: starting at 1 silently drops the first 100 games.
   const games = [];
   for (let n = 0; n < 50; n++) {
@@ -82,11 +92,7 @@ export async function syncGfn(db) {
   }
 
   applyGfn(db);
-  db.prepare(
-    `INSERT INTO store_credential (store, data, status, last_synced_at)
-          VALUES ('gfn', '{}', 'connected', ?)
-     ON CONFLICT (store) DO UPDATE SET status = 'connected', last_synced_at = excluded.last_synced_at, last_error = NULL`,
-  ).run(new Date().toISOString());
+  succeeded(db, "gfn", new Date().toISOString());
 
   return { games: games.length, variants: rows, appids };
 }

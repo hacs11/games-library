@@ -1,4 +1,4 @@
-import { credential } from "./db.js";
+import { credential, failed, succeeded } from "./connection.js";
 import { matchEntitlements, classifyGames, enrichGames, rateGames } from "./match.js";
 import { identify, identifyByName, gameTypes, artwork, criticScores } from "./igdb.js";
 import { fetchOwnedGames as steam } from "./steam.js";
@@ -18,13 +18,8 @@ export async function syncStore(db, store, fetcher = FETCHERS[store]) {
     return await sync(db, store, fetcher, cred);
   } catch (err) {
     // Recorded wherever it happened — the fetch or the matching after it — so
-    // the Connect page says why. An expired login is a different problem from
-    // a broken Sync: it needs you, not a retry.
-    db.prepare("UPDATE store_credential SET status = ?, last_error = ? WHERE store = ?").run(
-      err.reauth ? "needs_reauth" : "error",
-      err.message,
-      store,
-    );
+    // the Connect page says why.
+    failed(db, store, err);
     throw err;
   }
 }
@@ -56,9 +51,7 @@ async function sync(db, store, fetcher, cred) {
   await enrichGames(db, artwork);
   await rateGames(db, criticScores);
 
-  db.prepare(
-    "UPDATE store_credential SET status = 'connected', last_synced_at = ?, last_error = NULL WHERE store = ?",
-  ).run(now, store);
+  succeeded(db, store, now);
 
   return entitlements.length;
 }

@@ -277,22 +277,6 @@ export function replaceAll(db, write) {
   }
 }
 
-export function credential(db, store) {
-  const row = db.prepare("SELECT * FROM store_credential WHERE store = ?").get(store);
-  return row ? { ...row, data: row.data ? JSON.parse(row.data) : null } : null;
-}
-
-export function saveCredential(db, store, data) {
-  db.prepare(
-    `INSERT INTO store_credential (store, data, status) VALUES (?, ?, 'connected')
-       ON CONFLICT (store) DO UPDATE SET data = excluded.data, status = 'connected', last_error = NULL`,
-  ).run(store, JSON.stringify(data));
-}
-
-export function stores(db) {
-  return db.prepare("SELECT * FROM store_credential ORDER BY store").all();
-}
-
 // Only title-clustered Entitlements that actually got *merged* with another
 // need review — a cluster of one merged nothing, so there is no wrong decision
 // hiding in it and asking about it is pure busywork.
@@ -555,24 +539,6 @@ export function discoverDetail(db, normTitle) {
     )
     .get({ title: String(normTitle), store: "" });
   return row ? withPrices(row) : null;
-}
-
-// A Store whose data is old enough to be misleading. GeForce NOW moves fastest
-// — NVIDIA adds and drops titles weekly — so it goes stale soonest.
-const STALE_DAYS = { gfn: 7 };
-const DEFAULT_STALE_DAYS = 30;
-
-export function staleSources(db, now = Date.now()) {
-  return db
-    // igdb and ggdeals are credentials for services, not Stores with a Sync:
-    // nothing ever stamps last_synced_at on them, so they are never stale.
-    .prepare("SELECT store, status, last_synced_at FROM store_credential WHERE store NOT IN ('igdb', 'ggdeals')")
-    .all()
-    .map((row) => {
-      const days = row.last_synced_at ? (now - Date.parse(row.last_synced_at)) / 86_400_000 : Infinity;
-      return { ...row, days: Math.floor(days) };
-    })
-    .filter((row) => row.status === "needs_reauth" || row.days >= (STALE_DAYS[row.store] ?? DEFAULT_STALE_DAYS));
 }
 
 // Genres arrive as comma-separated lists; the filter needs them split out.

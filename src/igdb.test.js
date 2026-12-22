@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { open, saveCredential } from "./db.js";
+import { open } from "./db.js";
+import { saveCredential } from "./connection.js";
 import { identify, identifyByName } from "./igdb.js";
 
 // external_game_sources returns display names ("Epic Games Store"), not the

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { open, listGames, discoverGames, studioList, staleSources, replaceAll } from "./db.js";
+import { open, listGames, discoverGames, studioList, replaceAll } from "./db.js";
+import { staleSources } from "./connection.js";
 
 test("listGames groups Entitlements into one row per Game", () => {
   const db = open(":memory:");

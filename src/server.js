@@ -1,10 +1,11 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import {
-  open, listGames, stores, saveCredential, unmatched, gameTitles, gameById, gameByTitle,
-  discoverGames, discoverCount, discoverTallies, discoverDetail, hiddenCount, staleSources, genreList, studioList, ratingCounts,
-  ownedCount, gameDetail, countGames, priceCounts, credential, toggleWatch,
+  open, listGames, unmatched, gameTitles, gameById, gameByTitle,
+  discoverGames, discoverCount, discoverTallies, discoverDetail, hiddenCount, genreList, studioList, ratingCounts,
+  ownedCount, gameDetail, countGames, priceCounts, toggleWatch,
 } from "./db.js";
+import { connections, credential, failed, saveCredential, staleSources } from "./connection.js";
 import { syncStore } from "./sync.js";
 import { syncGfn, applyGfn } from "./gfn.js";
 import { fetchMetacritic, pendingCount, syncAppIds, fetchPrices } from "./steam.js";
@@ -126,7 +127,7 @@ const routes = {
       res,
       page(
         "Connect",
-        connectPage(stores(db), pendingCount(db), ratingCounts(db), {
+        connectPage(connections(db), pendingCount(db), ratingCounts(db), {
           running: Object.fromEntries([...jobs].map(([name, j]) => [name, progress(j)])),
           ...entitlementCounts(),
           gfn: db.prepare("SELECT count(*) c FROM gfn_entry").get().c,
@@ -321,11 +322,7 @@ const routes = {
           await api
             .exchangeCode(code)
             .then((tokens) => saveCredential(db, store, tokens))
-            .catch((err) =>
-              db
-                .prepare("UPDATE store_credential SET status='needs_reauth', last_error=? WHERE store=?")
-                .run(err.message, store),
-            );
+            .catch((err) => failed(db, store, err));
         }
         seeOther(res, "/connect");
       },
@@ -352,14 +349,7 @@ const syncRoute = (path) => {
   // GeForce NOW is a public catalogue, not a Store with a Connection.
   const run =
     store === "gfn"
-      ? () =>
-          syncGfn(db).catch((err) => {
-            db.prepare(
-              `INSERT INTO store_credential (store, status, last_error) VALUES ('gfn', 'error', ?)
-                 ON CONFLICT (store) DO UPDATE SET status = 'error', last_error = excluded.last_error`,
-            ).run(err.message);
-            throw err;
-          })
+      ? () => syncGfn(db)
       : () => syncStore(db, store);
   const label = { gfn: "GeForce NOW" }[store] ?? store[0].toUpperCase() + store.slice(1);
   return (_req, res) => {

@@ -25,7 +25,7 @@ A user-triggered fetch of the current Entitlements from one Store, which updates
 _Avoid_: Import, refresh, scrape
 
 **Connection**:
-The stored credential — token, cookie, or API key — that lets a Sync read one Store on Andrew's behalf. Connections expire and are re-established by hand.
+The stored state of one outside source — its credential, where it needs one, and whether it last worked. Stores have one, and so do IGDB, gg.deals and GeForce NOW, which are not Stores. Connections expire and are re-established by hand.
 _Avoid_: Login, session, auth
 
 **GeForce NOW**:

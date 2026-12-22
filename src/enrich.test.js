@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { open, saveCredential, listGames, genreList } from "./db.js";
+import { open, listGames, genreList } from "./db.js";
+import { saveCredential } from "./connection.js";
 import { syncStore } from "./sync.js";
 import { matchEntitlements, enrichGames } from "./match.js";
 import { syncGfn } from "./gfn.js";

@@ -1,3 +1,5 @@
+import { failed, succeeded } from "./connection.js";
+
 // Cheap fallback identity: two Entitlements whose titles normalise the same are
 // the same Game. IGDB replaces this as the primary matcher in slice 3; this
 // stays as the fallback for anything IGDB cannot identify.
@@ -73,8 +75,7 @@ export async function matchEntitlements(db, store, identify, identifyByName = nu
     // rather than only appearing as an inexplicably full review tray.
     console.error(`IGDB lookup failed for ${store}: ${err.message}`);
     idsDown = true;
-    db.prepare("UPDATE store_credential SET status = 'error', last_error = ? WHERE store = 'igdb'")
-      .run(`${store}: ${err.message}`);
+    failed(db, "igdb", new Error(`${store}: ${err.message}`));
   }
 
   // Stores whose ids IGDB does not index (Epic) get a second pass against
@@ -96,9 +97,7 @@ export async function matchEntitlements(db, store, identify, identifyByName = nu
   );
   const assign = db.prepare("UPDATE entitlement SET game_id = ?, confidence = ? WHERE id = ?");
 
-  if (found.size > 0) {
-    db.prepare("UPDATE store_credential SET status = 'connected', last_error = NULL WHERE store = 'igdb'").run();
-  }
+  if (found.size > 0) succeeded(db, "igdb");
 
   let igdb = 0;
   let named = 0;

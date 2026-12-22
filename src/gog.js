@@ -1,4 +1,5 @@
-import { saveCredential, replaceAll } from "./db.js";
+import { replaceAll } from "./db.js";
+import { saveCredential } from "./connection.js";
 import { addEditions, normaliseTitle } from "./match.js";
 
 // GOG Galaxy's own OAuth client. Publicly known and used by every third-party

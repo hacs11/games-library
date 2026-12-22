@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { open, saveCredential, listGames, ratingCounts } from "./db.js";
+import { open, listGames, ratingCounts } from "./db.js";
+import { saveCredential } from "./connection.js";
 import { syncStore } from "./sync.js";
 import { matchEntitlements, rateGames } from "./match.js";
 import { fetchMetacritic, pendingCount } from "./steam.js";

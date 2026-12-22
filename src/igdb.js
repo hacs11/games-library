@@ -1,4 +1,4 @@
-import { credential, saveCredential } from "./db.js";
+import { credential, saveCredential } from "./connection.js";
 
 const TOKEN_URL = "https://id.twitch.tv/oauth2/token";
 const API = "https://api.igdb.com/v4";

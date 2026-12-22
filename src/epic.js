@@ -1,4 +1,4 @@
-import { saveCredential } from "./db.js";
+import { saveCredential } from "./connection.js";
 
 // The Epic Games Launcher's own OAuth client, as used by legendary. There is
 // no way to register your own.
