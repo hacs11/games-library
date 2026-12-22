@@ -48,6 +48,12 @@
   --color-accent-2-800: #423e5d;
   --color-accent-2-900: #2b293a;
 
+  /* Watchlist — the one warm hue, reserved for "you starred this". Kept off
+     the accent so a watched title never reads as a discount, and off green,
+     which belongs to GeForce NOW. */
+  --color-watch: #f2c14e;
+  --color-watch-ink: #1a1724;
+
   /* Deck section-divider ground — review round 3: saturation as presence.
      Dividers take a saturated deep indigo (hue 277, the neutral ramp's own
      family; C 0.094 — written when the accent held C 0.030, before the

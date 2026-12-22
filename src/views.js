@@ -176,6 +176,38 @@ export const layout = (title, body, { path = "/", pending = 0, panel = "" } = {}
   /* Discover tiles are Library tiles with a star over the cover and a discount
      where the score sits. */
   .tile-wrap { position: relative; }
+  /* The panel's star is a chip: watched is solid watch-gold, unwatched a dark
+     glass outline. */
+  .star-btn {
+    padding: 5px; color: var(--color-neutral-300);
+    background: color-mix(in srgb, var(--color-bg) 72%, transparent);
+    border-color: color-mix(in srgb, var(--color-text) 22%, transparent);
+  }
+  .star-btn:hover { color: var(--color-text); background: color-mix(in srgb, var(--color-bg) 88%, transparent); }
+  .star-btn.on, .star-btn.on:hover {
+    color: var(--color-watch-ink); background: var(--color-watch); border-color: var(--color-watch);
+    box-shadow: 0 2px 10px color-mix(in srgb, var(--color-watch) 55%, transparent);
+  }
+  /* On a tile the star is a bookmark hanging from the cover's top edge. Only
+     a watched title shows one; the rest appear on hover or keyboard focus,
+     so 2,000 empty stars don't compete with the art. The drop-shadow sits on
+     the form because clip-path would cut it off the button. */
+  .ribbon-form {
+    position: absolute; top: 0; left: 12px; z-index: 1;
+    filter: drop-shadow(0 0 1px rgba(0,0,0,.7)) drop-shadow(0 3px 5px rgba(0,0,0,.4));
+    transition: opacity 120ms;
+  }
+  .ribbon-btn {
+    display: flex; justify-content: center; align-items: flex-start;
+    width: 28px; height: 42px; padding: 8px 0 0; border: 0; cursor: pointer;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
+    background: color-mix(in srgb, var(--color-bg) 82%, transparent); color: var(--color-neutral-300);
+  }
+  .ribbon-btn:hover { color: var(--color-text); }
+  .ribbon-btn.on { background: var(--color-watch); color: var(--color-watch-ink); }
+  .ribbon-form:not(.on) { opacity: 0; }
+  .tile-wrap:hover .ribbon-form, .ribbon-form:focus-within { opacity: 1; }
+  @media (hover: none) { .ribbon-form:not(.on) { opacity: 1; } }
   /* Two signals can land in the same corner — a discount at this store and a
      cheapest-anywhere at its all-time low — so the corner is a row, not a
      slot. */
@@ -624,7 +656,16 @@ const CATALOGUE_STORES = {
 const starForm = (item, back, attrs = "") => `<form class="inline" method="post" action="/watch"${attrs}>
   <input type="hidden" name="title" value="${esc(item.norm_title)}">
   <input type="hidden" name="back" value="${esc(back)}">
-  <button class="btn btn-secondary btn-icon" style="padding:5px;${item.watched ? "color:var(--color-accent);border-color:var(--color-accent)" : ""}"
+  <button class="btn btn-secondary btn-icon star-btn${item.watched ? " on" : ""}"
+    title="${item.watched ? "In your watchlist — click to remove" : "Add to watchlist"}"
+    aria-label="${item.watched ? "Remove from watchlist" : "Add to watchlist"}">${icon(item.watched ? "star" : "star-outline", 16)}</button>
+</form>`;
+
+// The tile's version of the same form: a bookmark ribbon over the cover.
+const ribbonForm = (item, back) => `<form class="ribbon-form${item.watched ? " on" : ""}" method="post" action="/watch">
+  <input type="hidden" name="title" value="${esc(item.norm_title)}">
+  <input type="hidden" name="back" value="${esc(back)}">
+  <button class="ribbon-btn${item.watched ? " on" : ""}"
     title="${item.watched ? "In your watchlist — click to remove" : "Add to watchlist"}"
     aria-label="${item.watched ? "Remove from watchlist" : "Add to watchlist"}">${icon(item.watched ? "star" : "star-outline", 14)}</button>
 </form>`;
@@ -715,7 +756,7 @@ ${
 // every one of these streams, so GFN is a given rather than a badge worth
 // earning, the discount takes the score's corner, and the score moves left.
 const discoverTile = (g, filters) => `<div class="tile-wrap">
-${starForm(g, `/discover${qs(filters)}`, ` style="position:absolute;top:7px;left:7px;z-index:1"`)}
+${ribbonForm(g, `/discover${qs(filters)}`)}
 <a class="tile" data-keep-scroll href="/discover${qs({ ...filters, title: g.norm_title })}">
   ${coverArt(g)}
     ${g.rating != null ? `<span class="score-badge" style="right:auto;left:7px" title="Metacritic ${g.rating}">${g.rating}</span>` : ""}
