@@ -70,7 +70,11 @@ function applyGfn(db) {
   // its catalogue, and GeForce NOW, say "BioShock: Legacy Edition". The appid is
   // the same in both, so it leads to every name the catalogue has for it.
   const steamTitles = new Map();
-  for (const a of db.prepare("SELECT appid, norm_title FROM steam_app").all()) {
+  const ownedApps = db.prepare(
+    `SELECT appid, norm_title FROM steam_app
+      WHERE appid IN (SELECT store_game_id FROM entitlement WHERE store = 'steam')`,
+  );
+  for (const a of ownedApps.all()) {
     steamTitles.set(a.appid, [...(steamTitles.get(a.appid) ?? []), a.norm_title]);
   }
 

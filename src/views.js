@@ -646,22 +646,20 @@ const CATALOGUE_STORES = {
 
 // A star is a form, and a form cannot live inside the <a> that is the card —
 // so it sits over it instead, in a relative wrapper.
-const starForm = (item, back, attrs = "") => `<form class="inline" method="post" action="/watch"${attrs}>
+const watchForm = (item, back, { form, button, size }) => {
+  const on = item.watched ? " on" : "";
+  return `<form class="${form}${on}" method="post" action="/watch">
   <input type="hidden" name="title" value="${esc(item.norm_title)}">
   <input type="hidden" name="back" value="${esc(back)}">
-  <button class="btn btn-secondary btn-icon star-btn${item.watched ? " on" : ""}"
+  <button class="${button}${on}"
     title="${item.watched ? "In your watchlist — click to remove" : "Add to watchlist"}"
-    aria-label="${item.watched ? "Remove from watchlist" : "Add to watchlist"}">${icon(item.watched ? "star" : "star-outline", 16)}</button>
+    aria-label="${item.watched ? "Remove from watchlist" : "Add to watchlist"}">${icon(item.watched ? "star" : "star-outline", size)}</button>
 </form>`;
+};
 
-// The tile's version of the same form: a bookmark ribbon over the cover.
-const ribbonForm = (item, back) => `<form class="ribbon-form${item.watched ? " on" : ""}" method="post" action="/watch">
-  <input type="hidden" name="title" value="${esc(item.norm_title)}">
-  <input type="hidden" name="back" value="${esc(back)}">
-  <button class="ribbon-btn${item.watched ? " on" : ""}"
-    title="${item.watched ? "In your watchlist — click to remove" : "Add to watchlist"}"
-    aria-label="${item.watched ? "Remove from watchlist" : "Add to watchlist"}">${icon(item.watched ? "star" : "star-outline", 14)}</button>
-</form>`;
+// The panel's chip, and the tile's bookmark ribbon over the cover.
+const starForm = (item, back) => watchForm(item, back, { form: "inline", button: "btn btn-secondary btn-icon star-btn", size: 16 });
+const ribbonForm = (item, back) => watchForm(item, back, { form: "ribbon-form", button: "ribbon-btn", size: 14 });
 
 // The Stores whose own catalogue we can read a price out of.
 const PRICE_STORES = ["steam", "gog", "xbox"];
