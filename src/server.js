@@ -12,6 +12,7 @@ import { syncGfn } from "./gfn.js";
 import { confirmMatch, mergeGames, settleArrivals } from "./settle.js";
 import { pendingCount } from "./steam.js";
 import { failures, queue, refreshPrices, refreshScores, running, start } from "./refresh.js";
+import { discoverFilters, libraryFilters, qs } from "./page.js";
 import * as gog from "./gog.js";
 import * as epic from "./epic.js";
 import * as xbox from "./xbox.js";
@@ -47,24 +48,14 @@ const entitlementCounts = () =>
 const routes = {
   "GET /": (req, res) => {
     const p = new URL(req.url, "http://x").searchParams;
-    const filters = {
-      q: p.get("q") ?? "",
-      store: p.get("store") ?? "",
-      genre: p.get("genre") ?? "",
-      studio: p.get("studio") ?? "",
-      sort: p.get("sort") ?? "",
-      minScore: Number(p.get("minScore")) || 0,
-      gfn: p.get("gfn") === "1",
-      all: p.get("all") === "1",
-    };
-    const limit = p.get("limit") === "all" ? 0 : 240;
+    const filters = libraryFilters(req.url);
     // The view mode lives in the URL and is remembered in a cookie, so a link
     // carries the view and a return visit keeps the last one chosen.
     const cookie = /view=(grid|rows)/.exec(req.headers.cookie ?? "")?.[1];
     const view = p.get("view") === "rows" || (!p.get("view") && cookie === "rows") ? "rows" : "grid";
 
     const selected = p.get("game") ? gameDetail(db, p.get("game")) : null;
-    const closeHref = `/${queryString({ ...filters, view, limit: p.get("limit") ?? "" })}`;
+    const closeHref = `/${qs(filters, { view })}`;
     // The page's own script asks for just the panel, so opening and closing
     // one swaps a fragment instead of re-rendering the whole list.
     if (req.headers["x-panel"]) return html(res, detailPanel(selected, closeHref));
@@ -72,7 +63,7 @@ const routes = {
     res.setHeader("set-cookie", `view=${view}; Path=/; Max-Age=31536000; SameSite=Lax`);
     html(
       res,
-      page("Library", listPage(listGames(db, filters, limit), filters, {
+      page("Library", listPage(listGames(db, filters, filters.limit ? 0 : 240), filters, {
         matching: countGames(db, filters),
         hidden: hiddenCount(db),
         stale: staleSources(db),
@@ -108,29 +99,16 @@ const routes = {
 
   "GET /discover": (req, res) => {
     const p = new URL(req.url, "http://x").searchParams;
-    const filters = {
-      q: p.get("q") ?? "",
-      store: p.get("store") ?? "",
-      sale: p.get("sale") === "1",
-      low: p.get("low") === "1",
-      watch: p.get("watch") === "1",
-      sort: p.get("sort") ?? "",
-      genre: p.get("genre") ?? "",
-      studio: p.get("studio") ?? "",
-      minScore: Number(p.get("minScore")) || 0,
-      // Carried with the filters, unlike Library's, because starring 303s back
-      // to this exact URL: dropping it would snap a long list back to 200.
-      limit: p.get("limit") === "all" ? "all" : "",
-    };
+    const filters = discoverFilters(req.url);
     // Same shape as the Library panel: its own URL, so it is linkable and the
     // back button closes it.
     const selected = p.get("title") ? discoverDetail(db, p.get("title")) : null;
-    if (req.headers["x-panel"]) return html(res, discoverPanel(selected, `/discover${queryString(filters)}`));
+    if (req.headers["x-panel"]) return html(res, discoverPanel(selected, `/discover${qs(filters)}`));
     const { titles, total, tallies } = discover(db, filters, filters.limit ? 0 : 200);
     html(
       res,
       page("Discover", discoverPage(titles, filters, total, tallies, genreList(db, "gfn_entry"), studioList(db, "gfn_entry")), "/discover", {
-        panel: discoverPanel(selected, `/discover${queryString(filters)}`),
+        panel: discoverPanel(selected, `/discover${qs(filters)}`),
       }),
     );
   },
@@ -252,15 +230,6 @@ const routes = {
     ]),
   ),
 };
-
-function queryString(filters) {
-  const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(filters)) {
-    if (v !== "" && v !== false && v !== 0 && v != null) p.set(k, v === true ? "1" : v);
-  }
-  const s = p.toString();
-  return s ? `?${s}` : "";
-}
 
 // Every Store syncs through the same route, in the background like a price
 // refresh: a Sync asks IGDB about every Entitlement and can take minutes, and

@@ -1,5 +1,6 @@
 import { AUTH_URL as GOG_AUTH_URL } from "./gog.js";
 import { AUTH_URL as EPIC_AUTH_URL } from "./epic.js";
+import { qs } from "./page.js";
 
 const esc = (s) =>
   String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -403,15 +404,6 @@ const scoreTitle = (g) =>
 
 const hours = (mins) => (mins ? `${Math.round(mins / 60)} h played` : "Never played");
 
-const qs = (f, extra = {}) => {
-  const p = new URLSearchParams();
-  for (const [k, v] of Object.entries({ ...f, ...extra })) {
-    if (v !== "" && v !== false && v !== 0 && v != null) p.set(k, v === true ? "1" : v);
-  }
-  const s = p.toString();
-  return s ? `?${s}` : "";
-};
-
 // A studio list runs to hundreds of names, which is unreadable as a <select>.
 // A datalist is the same markup cost but types ahead, and an unknown name just
 // matches nothing.
@@ -436,6 +428,7 @@ ${title("Library", {
       : `${games.length} of ${total} titles`,
 })}
 <form class="filters" method="get" action="/">
+  ${filters.limit ? `<input type="hidden" name="limit" value="${esc(filters.limit)}">` : ""}
   <span class="search-wrap">
     ${icon("search", 15)}
     <input class="input" type="search" name="q" placeholder="Search titles" value="${esc(filters.q ?? "")}">

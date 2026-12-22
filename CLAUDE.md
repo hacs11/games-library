@@ -38,7 +38,7 @@ The filters must agree with each other, too. `picked()` narrows `best_discount`/
 
 **Catalogue prices** are keyed by `(store, store_id)` in `catalogue_price`, with a per-store title→id table (`steam_app`, `gog_app`, `xbox_app`). All three go through `replaceCatalogue` in `sweep.js`, so a Store's module only fetches and parses. The rule it holds: **a normalised title claimed by more than one product is dropped, not guessed** — editions, demos and soundtracks collide, and the wrong price is worse than no price. Each sweep collects everything in memory first and only replaces its rows once complete, so neither a partial fetch nor an empty answer can erase what is known.
 
-**Views are template literals** in `views.js`, no framework. State lives in the query string; a detail panel is its own URL (`?game=` on Library, `?title=` on Discover) so it is linkable and the back button closes it. `server.js` is a flat `"METHOD /path"` route table; POST handlers 303 back.
+**Views are template literals** in `views.js`, no framework. State lives in the query string, read and written by `page.js`, where a new filter is declared; a detail panel is its own URL (`?game=` on Library, `?title=` on Discover) so it is linkable and the back button closes it. `server.js` is a flat `"METHOD /path"` route table; POST handlers 303 back. Work that takes minutes runs through `refresh.js`, which reports progress and remembers why a step failed.
 
 **Migrations** are an array in `db.js` tracked by `PRAGMA user_version`. **Append only** — inserting in the middle means an existing database skips the new one and breaks at runtime.
 
