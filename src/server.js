@@ -9,16 +9,14 @@ import { connections, credential, failed, saveCredential, staleSources } from ".
 import { syncStore } from "./sync.js";
 import { syncGfn } from "./gfn.js";
 import { confirmMatch, mergeGames, settleArrivals } from "./settle.js";
-import { fetchMetacritic, pendingCount, syncAppIds, fetchPrices } from "./steam.js";
-import { fetchMarketLows } from "./ggdeals.js";
-import { rateGames } from "./match.js";
-import { criticScores } from "./igdb.js";
+import { pendingCount } from "./steam.js";
+import { failures, queue, refreshPrices, refreshScores, running, start } from "./refresh.js";
 import * as gog from "./gog.js";
 import * as epic from "./epic.js";
 import * as xbox from "./xbox.js";
 import {
   layout, listPage, connectPage, unmatchedPage, xboxPage, mergePage, discoverPage, detailPanel,
-  discoverPanel,
+  discoverPanel, STORE_NAMES,
 } from "./views.js";
 
 const STORE_OAUTH = { gog, epic };
@@ -44,44 +42,6 @@ const entitlementCounts = () =>
   Object.fromEntries(
     db.prepare("SELECT store, count(*) c FROM entitlement GROUP BY store").all().map((r) => [r.store, r.c]),
   );
-
-// A refresh that takes minutes should not hold the browser open for minutes.
-// It runs in the background and reports which step it is on; the Connect page
-// polls /jobs. Kept in memory on purpose — a job does not outlive the process
-// running it, and a restart mid-refresh loses nothing but the bar.
-const jobs = new Map();
-
-function start(name, steps) {
-  if (jobs.has(name)) return;
-  const job = { steps, step: 0 };
-  jobs.set(name, job);
-  (async () => {
-    for (const [, fn] of steps) {
-      await Promise.resolve()
-        .then(fn)
-        .catch((err) => console.error(`${name}: ${err.message}`));
-      job.step++;
-    }
-  })().finally(() => jobs.delete(name));
-}
-
-// For work that must not be skipped when it is already running: a second paste
-// adds titles the first match has already gone past. The running job walks the
-// same array, so a step added to it is picked up.
-const queue = (name, step) => (jobs.has(name) ? jobs.get(name).steps.push(step) : start(name, [step]));
-
-// Step count is the fallback bar; a step with its own measure (Metacritic asks
-// one appid at a time and can say how many are left) reports that instead.
-function progress(job) {
-  const [name, , measure] = job.steps[job.step] ?? job.steps[job.steps.length - 1];
-  // A step that changes what it is doing — waiting out a rate limit, say —
-  // gives its label as a function rather than a string.
-  const label = typeof name === "function" ? name() : name;
-  const fine = measure?.();
-  return fine?.max
-    ? { label, value: fine.value, max: fine.max, step: job.step + 1, steps: job.steps.length }
-    : { label, value: job.step, max: job.steps.length, step: job.step + 1, steps: job.steps.length };
-}
 
 const routes = {
   "GET /": (req, res) => {
@@ -134,7 +94,8 @@ const routes = {
       page(
         "Connect",
         connectPage(connections(db), pendingCount(db), ratingCounts(db), {
-          running: Object.fromEntries([...jobs].map(([name, j]) => [name, progress(j)])),
+          running: running(),
+          failures: { prices: failures("prices"), ratings: failures("ratings") },
           ...entitlementCounts(),
           gfn: db.prepare("SELECT count(*) c FROM gfn_entry").get().c,
           prices: priceCounts(db),
@@ -205,7 +166,6 @@ const routes = {
   },
 
   "GET /xbox": (_req, res) => {
-    const job = jobs.get("xbox");
     const items = xbox.list(db);
     html(res, page("Xbox", xboxPage(items, {
       owned: items.length,
@@ -214,7 +174,7 @@ const routes = {
         `SELECT count(*) c FROM entitlement x WHERE x.store = 'xbox'
            AND EXISTS (SELECT 1 FROM entitlement o WHERE o.game_id = x.game_id AND o.store <> 'xbox')`,
       ).get().c,
-    }, job && progress(job)), "/xbox"));
+    }, running().xbox, failures("xbox")), "/xbox"));
   },
 
   // Pasted titles are matched straight away — Xbox has no Sync to do it later —
@@ -233,57 +193,13 @@ const routes = {
     seeOther(res, "/xbox");
   },
 
-  // Rate limited to ~200 requests per 5 minutes, so this is its own action
-  // rather than part of a Sync, and picks up where it left off.
-  // Resolving 185k Steam apps then pricing ~1,900 of them: minutes, not
-  // seconds, so it is a button rather than part of any Sync — and it runs in
-  // the background, reporting which step it is on.
   "POST /prices": (_req, res) => {
-    const cred = credential(db, "steam");
-    const gg = credential(db, "ggdeals");
-    start("prices", [
-      // GOG and Xbox are unauthenticated, so they run whether or not Steam is
-      // connected — one store failing must not cost you the other's prices.
-      ["Resolving Steam app ids", () => cred?.data && syncAppIds(db, cred.data)],
-      ["Pricing the Steam catalogue", () => cred?.data && fetchPrices(db)],
-      ["Pricing the GOG catalogue", () => gog.syncCatalogue(db)],
-      ["Pricing the Xbox catalogue", () => xbox.syncCatalogue(db)],
-      // A Market Low is not a Store price (docs/adr/0006), but it is fetched on
-      // the same press: 24 requests against an hourly-refreshed source.
-      ["Fetching gg.deals market lows", () => gg?.data?.key && fetchMarketLows(db, gg.data)],
-    ]);
+    refreshPrices(db);
     seeOther(res, "/connect");
   },
 
   "POST /ratings": (_req, res) => {
-    const baseline = pendingCount(db);
-    let label = "Fetching Metacritic scores";
-    start("ratings", [
-      // One press works through everything still pending. fetchMetacritic stops
-      // when Steam's ~200-per-5-minutes window is spent, so the window is
-      // waited out rather than taken for the end — but two passes in a row that
-      // get nowhere are not a rate limit, and that is the end.
-      [
-        () => label,
-        async () => {
-          for (let left = baseline, idle = 0; left > 0 && idle < 2; ) {
-            label = "Fetching Metacritic scores";
-            await fetchMetacritic(db);
-            const now = pendingCount(db);
-            idle = now < left ? 0 : idle + 1;
-            left = now;
-            if (left > 0 && idle > 0) {
-              label = "Waiting out Steam's rate limit";
-              await new Promise((r) => setTimeout(r, 5 * 60_000));
-            }
-          }
-        },
-        // Metacritic writes each score as it lands, so how far the pending
-        // count has fallen is progress in itself — no instrumenting the loop.
-        () => ({ value: baseline - pendingCount(db), max: baseline }),
-      ],
-      ["Fetching IGDB critic aggregates", () => rateGames(db, criticScores)],
-    ]);
+    refreshScores(db);
     seeOther(res, "/connect");
   },
 
@@ -291,7 +207,7 @@ const routes = {
   "GET /jobs": (_req, res) =>
     res
       .writeHead(200, { "content-type": "application/json" })
-      .end(JSON.stringify(Object.fromEntries([...jobs].map(([name, j]) => [name, progress(j)])))),
+      .end(JSON.stringify(running())),
 
   // The page never echoes a saved secret, so a blank one means "unchanged"
   // rather than "erase it".
@@ -356,7 +272,7 @@ const syncRoute = (path) => {
     store === "gfn"
       ? () => syncGfn(db)
       : () => syncStore(db, store);
-  const label = { gfn: "GeForce NOW" }[store] ?? store[0].toUpperCase() + store.slice(1);
+  const label = store === "gfn" ? "GeForce NOW" : STORE_NAMES[store] ?? store;
   return (_req, res) => {
     start(`sync-${store}`, [[`Syncing ${label}`, run]]);
     seeOther(res, "/connect");

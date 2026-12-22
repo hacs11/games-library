@@ -229,8 +229,9 @@ export async function rateGames(db, fetchCritics) {
   try {
     scores = await fetchCritics(db, rest.map((g) => g.igdb_id));
   } catch (err) {
+    // Not worth failing a Sync over, so it is handed back rather than thrown.
     console.error(`IGDB critic score lookup failed: ${err.message}`);
-    return { metacritic: metacriticCount(db), igdb: 0 };
+    return { metacritic: metacriticCount(db), igdb: 0, error: err };
   }
 
   const set = db.prepare("UPDATE game SET rating = ?, rating_source = ?, rating_url = NULL WHERE id = ?");

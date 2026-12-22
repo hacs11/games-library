@@ -891,7 +891,7 @@ const catalogueUrl = (store, title) => {
   }[store] ?? "#";
 };
 
-export const xboxPage = (items, stats = {}, job = null) => `
+export const xboxPage = (items, stats = {}, job = null, failures = []) => `
 ${title("Xbox", {
   intro: "Xbox Play Anywhere titles, typed in by hand — Xbox publishes no library API, so nothing re-checks them.",
 })}
@@ -914,7 +914,7 @@ ${title("Xbox", {
 <form method="post" action="/xbox/add">
   <textarea class="input" name="pasted" placeholder="Halo Infinite&#10;Forza Horizon 5&#10;Starfield" required></textarea>
   <div style="margin-top:10px"><button class="btn btn-primary">Add titles</button></div>
-  ${job ? `<div style="margin-top:12px">${jobBar("xbox", job)}</div>` : ""}
+  ${job ? `<div style="margin-top:12px">${jobBar("xbox", job)}</div>` : failureNote(failures)}
 </form>
 ${
   items.length === 0
@@ -973,6 +973,15 @@ const jobBar = (name, job) => `<span data-job="${name}" style="display:flex;alig
   <span data-job-label class="muted">${esc(job.label)}</span>
   <progress value="${job.value}" max="${job.max}" style="width:120px;height:6px"></progress>
 </span>`;
+
+// Why the last run came up short. role=status, because it appears on the
+// reload that follows a refresh nobody was necessarily watching.
+const failureNote = (failures = []) =>
+  failures.length
+    ? `<div role="status" style="font-size:12px;color:var(--color-accent-200);margin:0 0 10px">Last run had problems:${failures
+        .map((f) => `<br>${esc(f)}`)
+        .join("")}</div>`
+    : "";
 
 const connectCard = ({ store, label, row, counts = "", body, action }) => `
 <div class="card elev-sm">
@@ -1080,7 +1089,7 @@ ${connectCard({
   action: running.prices
     ? jobBar("prices", running.prices)
     : `<form class="inline" method="post" action="/prices"><button class="btn btn-secondary" style="font-size:12px">Refresh prices</button></form>`,
-  body: `<p class="intro" style="margin:0 0 10px">Steam, GOG and Xbox prices in AUD for the Discover catalogue, resolved by title against each store's own catalogue. Xbox covers Play Anywhere titles only, the same rule your Xbox library follows. Epic publishes a list price but no discount, so its titles show no price. Takes a couple of minutes.</p>
+  body: `${failureNote(counts.failures?.prices)}<p class="intro" style="margin:0 0 10px">Steam, GOG and Xbox prices in AUD for the Discover catalogue, resolved by title against each store's own catalogue. Xbox covers Play Anywhere titles only, the same rule your Xbox library follows. Epic publishes a list price but no discount, so its titles show no price. Takes a couple of minutes.</p>
   <form method="post" action="/connect/ggdeals">
     <p class="intro" style="margin:0 0 8px">A <a href="https://gg.deals/api/" target="_blank" rel="noopener">gg.deals</a> key adds a market low — cheapest anywhere and its all-time low — to the detail panel, including for titles no store here prices. It names no store, so it is never one of the store prices above. Free for personal use; generate a key in your gg.deals settings.</p>
     ${secretField("gg.deals API key", "key", data("ggdeals").key)}
@@ -1099,7 +1108,7 @@ ${connectCard({
     : `<form class="inline" method="post" action="/ratings"><button class="btn btn-secondary" style="font-size:12px">${
         pendingScores > 0 ? `Fetch ${pendingScores} scores` : "Refresh scores"
       }</button></form>`,
-  body: `<form method="post" action="/connect/igdb">
+  body: `${failureNote(counts.failures?.ratings)}<form method="post" action="/connect/igdb">
     <p class="intro" style="margin:0 0 8px">IGDB identifies games across stores and supplies art, genres and years. Register at <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener">dev.twitch.tv/console/apps</a>.${
       pendingScores > 0 ? ` <strong>${pendingScores} Steam titles have no Metacritic score yet</strong> (yours first, then Discover's) — Steam allows about 200 every five minutes, so one press works through them all, waiting out the limit as it goes.` : ""
     }</p>
