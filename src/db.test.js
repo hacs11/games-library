@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { open, listGames, discoverGames, studioList, replaceAll } from "./db.js";
+import { open, listGames, studioList, replaceAll } from "./db.js";
+import { discover } from "./discover.js";
 import { staleSources } from "./connection.js";
 
 test("listGames groups Entitlements into one row per Game", () => {
@@ -99,7 +100,7 @@ test("the studio filter matches a whole name on both Library and Discover", () =
   assert.deepEqual(listGames(db, { studio: "Supergiant" }).map((g) => g.title), []);
   assert.deepEqual(studioList(db), ["Supergiant Games", "Valve"]);
 
-  const found = discoverGames(db, { studio: "Supergiant Games" });
+  const found = discover(db, { studio: "Supergiant Games" }).titles;
   assert.deepEqual(found.map((g) => [g.title, g.studio]), [["Hades II", "Supergiant Games"]]);
   assert.deepEqual(studioList(db, "gfn_entry"), ["Supergiant Games", "Valve"]);
 });

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { open, discoverGames, discoverDetail, priceCounts, gameDetail } from "./db.js";
+import { open, priceCounts, gameDetail } from "./db.js";
+import { discover, discoverDetail } from "./discover.js";
 import { discoverPage, discoverPanel, detailPanel } from "./views.js";
 import { fetchMarketLows, pendingCount } from "./ggdeals.js";
 
@@ -101,7 +102,7 @@ test("a market low is never a store price and never a discount (docs/adr/0006)",
 test("the Discover grid carries no market low, only the detail panel does", async () => {
   const db = seeded();
   await fetched(db);
-  for (const g of discoverGames(db)) assert.equal(g.market, null);
+  for (const g of discover(db).titles) assert.equal(g.market, null);
 });
 
 test("an appid gg.deals does not know is remembered as no market low, not skipped", async () => {
@@ -165,7 +166,7 @@ test("a title whose retail price equals its all-time low is marked, one above it
   await fetched(db2, GG);
   assert.equal(discoverDetail(db2, "half off").at_retail_low, false, "a cent above the low is not the low");
 
-  const only = discoverGames(db, { low: true }).map((g) => g.norm_title);
+  const only = discover(db, { low: true }).titles.map((g) => g.norm_title);
   assert.deepEqual(only, ["half off"], "the filter keeps only what the mark claims");
 });
 
@@ -179,7 +180,7 @@ test("a title no store here prices is never marked, however low the market is", 
     222: { ...GG[222], prices: { ...GG[222].prices, currentRetail: "22.47", historicalRetail: "22.47" } },
   });
 
-  const marked = Object.fromEntries(discoverGames(db).map((g) => [g.norm_title, g.at_retail_low]));
+  const marked = Object.fromEntries(discover(db).titles.map((g) => [g.norm_title, g.at_retail_low]));
   assert.deepEqual(marked, { "epic only": false, "half off": true });
   assert.equal(discoverDetail(db, "epic only").market.retail, 2247, "the figure is still in the panel");
 });
@@ -192,7 +193,7 @@ test("the all-time low filter is not gated by the store filter (docs/adr/0006)",
   const db = seeded();
   await fetched(db, AT_LOW);
 
-  const titles = (store) => discoverGames(db, { low: true, store }).map((g) => g.norm_title);
+  const titles = (store) => discover(db, { low: true, store }).titles.map((g) => g.norm_title);
   assert.deepEqual(titles("STEAM"), ["half off"]);
   assert.deepEqual(titles(""), ["half off"], "and the mark does not depend on a store being named");
   assert.deepEqual(titles("XBOX"), [], "GeForce NOW does not list it under Xbox at all");
@@ -215,7 +216,7 @@ test("the Discover grid marks an all-time low and attributes it once, page-wide"
   const db = seeded();
   await fetched(db, AT_LOW);
 
-  const html = discoverPage(discoverGames(db), {}, 2, {}, [], []);
+  const html = discoverPage(discover(db).titles, {}, 2, {}, [], []);
   assert.match(html, /class="low-badge"[^>]*>ATL</, "the mark is on the tile");
   assert.match(html, /href="https:\/\/gg\.deals\/"/, "attributed once for the whole grid");
 });

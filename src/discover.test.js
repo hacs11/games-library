@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { open, discoverGames, discoverCount, toggleWatch, watchCount, genreList } from "./db.js";
+import { open, genreList } from "./db.js";
+import { discover, toggleWatch, watchCount } from "./discover.js";
 import { saveCredential } from "./connection.js";
 import { syncGfn } from "./gfn.js";
 import { fetchMetacritic, pendingCount } from "./steam.js";
@@ -49,7 +50,7 @@ const library = async () => {
 
 test("discover lists the catalogue minus what you own, with where to buy it", async () => {
   const db = await library();
-  const games = discoverGames(db);
+  const games = discover(db).titles;
 
   assert.deepEqual(
     games.map((g) => [g.title, g.stores]),
@@ -59,14 +60,14 @@ test("discover lists the catalogue minus what you own, with where to buy it", as
       ["Halo Infinite", ["STEAM", "XBOX"]],
     ],
   );
-  assert.equal(discoverCount(db), 3);
+  assert.equal(discover(db).total, 3);
 });
 
 // Portal 2 is owned as "Portal 2: Sponsored Edition" and matched only by appid.
 // Excluding by title alone would wrongly offer to sell it back to you.
 test("a game owned under a different title is still excluded", async () => {
   const db = await library();
-  assert.deepEqual(discoverGames(db, { q: "Portal" }), []);
+  assert.deepEqual(discover(db, { q: "Portal" }).titles, []);
   assert.equal(
     db.prepare("SELECT gfn_title FROM entitlement").get().gfn_title,
     "portal 2",
@@ -76,15 +77,15 @@ test("a game owned under a different title is still excluded", async () => {
 
 test("catalogue titles are trimmed, and storeless entries are hidden", async () => {
   const db = await library();
-  const titles = discoverGames(db).map((g) => g.title);
+  const titles = discover(db).titles.map((g) => g.title);
   assert.ok(titles.includes("Colony Survival"), "leading whitespace in the source is trimmed");
   assert.ok(!titles.includes("Some Console Thing"), "an entry with no purchasable store is not a shopping suggestion");
 });
 
 test("filtering by store narrows to what that store sells", async () => {
   const db = await library();
-  assert.deepEqual(discoverGames(db, { store: "GOG" }).map((g) => g.title), ["Baldur's Gate 3"]);
-  assert.deepEqual(discoverGames(db, { store: "XBOX" }).map((g) => g.title), ["Halo Infinite"]);
+  assert.deepEqual(discover(db, { store: "GOG" }).titles.map((g) => g.title), ["Baldur's Gate 3"]);
+  assert.deepEqual(discover(db, { store: "XBOX" }).titles.map((g) => g.title), ["Halo Infinite"]);
 });
 
 test("starring a title is a toggle, and the watchlist filter shows only what is starred", () => {
@@ -97,18 +98,18 @@ test("starring a title is a toggle, and the watchlist filter shows only what is 
 
   assert.equal(toggleWatch(db, "kept"), true, "first press adds");
   assert.equal(watchCount(db), 1);
-  assert.deepEqual(discoverGames(db, { watch: true }).map((g) => g.title), ["Kept"]);
-  assert.equal(discoverGames(db).find((g) => g.title === "Kept").watched, true);
-  assert.equal(discoverCount(db, { watch: true }), 1);
+  assert.deepEqual(discover(db, { watch: true }).titles.map((g) => g.title), ["Kept"]);
+  assert.equal(discover(db).titles.find((g) => g.title === "Kept").watched, true);
+  assert.equal(discover(db, { watch: true }).total, 1);
 
   assert.equal(toggleWatch(db, "kept"), false, "second press removes");
-  assert.deepEqual(discoverGames(db, { watch: true }), []);
+  assert.deepEqual(discover(db, { watch: true }).titles, []);
 });
 
 test("the genre filter narrows Discover the way it narrows the Library", async () => {
   const db = await library();
   assert.deepEqual(
-    discoverGames(db, { genre: "Role Playing" }).map((g) => g.title),
+    discover(db, { genre: "Role Playing" }).titles.map((g) => g.title),
     ["Baldur's Gate 3"],
   );
   assert.ok(genreList(db, "gfn_entry").includes("Role Playing"));
@@ -126,10 +127,10 @@ test("a Metacritic score shows on Discover even for a store GeForce NOW does not
   // would gate on that, the score does not.
   db.exec(`UPDATE gfn_entry SET store = 'GOG' WHERE norm_title = 'baldur s gate 3'`);
 
-  const [bg3] = discoverGames(db, { q: "Baldur" });
+  const [bg3] = discover(db, { q: "Baldur" }).titles;
   assert.equal(bg3.rating, 96);
   assert.equal(bg3.rating_url, "https://metacritic.test/bg3");
-  assert.equal(discoverGames(db, { q: "Portal" })[0]?.rating ?? null, null);
+  assert.equal(discover(db, { q: "Portal" }).titles[0]?.rating ?? null, null);
 });
 
 test("the score sweep asks for owned appids before the catalogue's", async () => {
@@ -164,14 +165,14 @@ test("Discover filters by minimum score, and keeps the unrated out", () => {
     INSERT INTO steam_rating (appid, score, fetched_at) VALUES ('1', 96, 'now'), ('2', 64, 'now'), ('3', NULL, 'now');
   `);
 
-  assert.deepEqual(discoverGames(db, { minScore: 0 }).map((g) => g.title), ["Acclaimed", "Middling", "Unrated"]);
-  assert.deepEqual(discoverGames(db, { minScore: 90 }).map((g) => g.title), ["Acclaimed"]);
+  assert.deepEqual(discover(db, { minScore: 0 }).titles.map((g) => g.title), ["Acclaimed", "Middling", "Unrated"]);
+  assert.deepEqual(discover(db, { minScore: 90 }).titles.map((g) => g.title), ["Acclaimed"]);
   assert.deepEqual(
-    discoverGames(db, { minScore: 60 }).map((g) => g.title),
+    discover(db, { minScore: 60 }).titles.map((g) => g.title),
     ["Acclaimed", "Middling"],
     "a title with no score is not a title scoring zero",
   );
-  assert.equal(discoverCount(db, { minScore: 90 }), 1);
+  assert.equal(discover(db, { minScore: 90 }).total, 1);
 });
 
 // The catalogue is ~2,000 titles and the grid renders 200: A–Z, everything past
@@ -183,11 +184,11 @@ test("a capped Discover grid says so and links to the rest, keeping the filters"
     ('Gamma', 'gamma', 'STEAM', 'AVAILABLE')`);
   const filters = { sort: "rating" };
 
-  const capped = discoverPage(discoverGames(db, filters, 2), filters, discoverCount(db, filters));
+  const capped = discoverPage(discover(db, filters, 2).titles, filters, discover(db, filters).total);
   assert.match(capped, /showing 2 of 3 titles/);
   assert.match(capped, /href="\/discover\?sort=rating&limit=all">Show all 3</);
 
-  const whole = discoverPage(discoverGames(db, filters, 0), { ...filters, limit: "all" }, 3);
+  const whole = discoverPage(discover(db, filters, 0).titles, { ...filters, limit: "all" }, 3);
   assert.doesNotMatch(whole, /Show all/);
   assert.doesNotMatch(whole, /showing/);
 });

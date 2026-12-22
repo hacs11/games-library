@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { open, discoverGames, discoverCount, discoverTallies, discoverDetail, priceCounts } from "./db.js";
+import { open, priceCounts } from "./db.js";
+import { discover, discoverDetail } from "./discover.js";
 import { syncAppIds, fetchPrices } from "./steam.js";
 import { syncCatalogue } from "./gog.js";
 import { syncCatalogue as syncXboxCatalogue } from "./xbox.js";
@@ -67,14 +68,14 @@ const priceOf = (game, store) => game.prices.find((p) => p.store === store)?.for
 
 test("a title claimed by two Steam apps is left unpriced rather than guessed", async () => {
   const db = await seeded();
-  const games = Object.fromEntries(discoverGames(db).map((g) => [g.title, g]));
+  const games = Object.fromEntries(discover(db).titles.map((g) => [g.title, g]));
   assert.equal(priceOf(games["Baldur's Gate 3"], "steam"), "A$ 89.95");
   assert.equal(priceOf(games["Hades"], "steam"), null, "two apps answer to Hades, so no price is claimed");
 });
 
 test("titles no Steam app matches simply have no price", async () => {
   const db = await seeded();
-  const control = discoverGames(db).find((g) => g.title === "Control");
+  const control = discover(db).titles.find((g) => g.title === "Control");
   assert.deepEqual(control.prices, [], "Epic-only, and Epic publishes no reachable price");
   assert.equal(control.best_discount, null);
 });
@@ -91,9 +92,9 @@ test("the on-sale filter and discount sort use the real discount", async () => {
       ('steam', '2', 'AUD', 2500, 50, 'A$ 25.00', 'now');
   `);
 
-  assert.deepEqual(discoverGames(db, { sale: true }).map((g) => g.title), ["Half Off"]);
-  assert.deepEqual(discoverGames(db, { sort: "discount" }).map((g) => g.title), ["Half Off", "Full Price"]);
-  assert.equal(discoverCount(db, { sale: true }), 1);
+  assert.deepEqual(discover(db, { sale: true }).titles.map((g) => g.title), ["Half Off"]);
+  assert.deepEqual(discover(db, { sort: "discount" }).titles.map((g) => g.title), ["Half Off", "Full Price"]);
+  assert.equal(discover(db, { sale: true }).total, 1);
   assert.deepEqual(priceCounts(db), {
     fetched: "now",
     apps: 2,
@@ -156,7 +157,7 @@ test("the GOG sweep asks for packs, because GOG sells some base games as one", a
 
 test("a title sold on both stores shows both prices, cheapest discount leading the sort", async () => {
   const db = await withGog();
-  const bg3 = discoverGames(db).find((g) => g.title === "Baldur's Gate 3");
+  const bg3 = discover(db).titles.find((g) => g.title === "Baldur's Gate 3");
   assert.deepEqual(
     bg3.prices.map((p) => [p.store, p.formatted, p.discount]),
     [["steam", "A$ 89.95", 0], ["gog", "A$59.99", 33]],
@@ -178,7 +179,7 @@ test("a price is hidden for a store GeForce NOW does not list the title under", 
       ('gog', '900', 'AUD', 1000, 80, 'A$10.00', 'now');
   `);
 
-  const game = discoverGames(db)[0];
+  const game = discover(db).titles[0];
   assert.deepEqual(game.prices.map((p) => p.store), ["steam"], "GOG sells it, but streaming it needs Steam");
 });
 
@@ -227,11 +228,11 @@ test("an Xbox price only shows where GeForce NOW lists the title under Xbox", as
   const db = await seeded();
   await withXbox(db);
   // CLOUDGG lists Baldur's Gate 3 under Steam and GOG, not Xbox.
-  const bg3 = discoverGames(db).find((g) => g.title === "Baldur's Gate 3");
+  const bg3 = discover(db).titles.find((g) => g.title === "Baldur's Gate 3");
   assert.deepEqual(bg3.prices.map((p) => p.store), ["steam"]);
 
   db.exec("INSERT INTO gfn_entry (title, norm_title, store, status) VALUES ('Baldur''s Gate 3', 'baldur s gate 3', 'XBOX', 'AVAILABLE')");
-  const now = discoverGames(db).find((g) => g.title === "Baldur's Gate 3");
+  const now = discover(db).titles.find((g) => g.title === "Baldur's Gate 3");
   assert.deepEqual(now.prices.map((p) => [p.store, p.formatted]), [["steam", "A$ 89.95"], ["xbox", "A$89.95"]]);
 });
 
@@ -255,7 +256,7 @@ test("a discount rounds to whole percent, since the service returns 19.999998 fo
     restore();
   }
 
-  const [game] = discoverGames(db);
+  const [game] = discover(db).titles;
   assert.deepEqual(game.prices, [{ store: "xbox", formatted: "A$14.99", discount: 50, cents: 1499 }]);
   assert.equal(game.best_discount, 50);
 });
@@ -275,9 +276,9 @@ test("the cheapest and biggest-saving sorts order by dollars, not percent", () =
       ('steam', '2', 'AUD', 7000, 10000, 30, 'A$ 70.00', 'now');
   `);
 
-  assert.deepEqual(discoverGames(db, { sort: "discount" }).map((g) => g.title), ["Indie", "Deluxe", "Unpriced"]);
-  assert.deepEqual(discoverGames(db, { sort: "saving" }).map((g) => g.title), ["Deluxe", "Indie", "Unpriced"]);
-  assert.deepEqual(discoverGames(db, { sort: "price" }).map((g) => g.title), ["Indie", "Deluxe", "Unpriced"]);
+  assert.deepEqual(discover(db, { sort: "discount" }).titles.map((g) => g.title), ["Indie", "Deluxe", "Unpriced"]);
+  assert.deepEqual(discover(db, { sort: "saving" }).titles.map((g) => g.title), ["Deluxe", "Indie", "Unpriced"]);
+  assert.deepEqual(discover(db, { sort: "price" }).titles.map((g) => g.title), ["Indie", "Deluxe", "Unpriced"]);
 });
 
 // The Store filter asks a whole question, not half of one: with it on, "on
@@ -298,24 +299,24 @@ test("a Store filter narrows the on-sale filter and the deal sorts to that Store
   `);
 
   assert.deepEqual(
-    discoverGames(db, { store: "XBOX", sale: true }).map((g) => g.title),
+    discover(db, { store: "XBOX", sale: true }).titles.map((g) => g.title),
     ["Xbox Deal"],
     "the Steam half-price on Both Stores is not a sale you can take on Xbox",
   );
-  assert.equal(discoverCount(db, { store: "XBOX", sale: true }), 1);
+  assert.equal(discover(db, { store: "XBOX", sale: true }).total, 1);
   assert.deepEqual(
-    discoverGames(db, { store: "XBOX", sort: "discount" }).map((g) => g.title),
+    discover(db, { store: "XBOX", sort: "discount" }).titles.map((g) => g.title),
     ["Xbox Deal", "Both Stores"],
     "and the sort ranks on the Xbox discount, not Steam's",
   );
   assert.deepEqual(
-    discoverGames(db, { sale: true }).map((g) => g.title),
+    discover(db, { sale: true }).titles.map((g) => g.title),
     ["Both Stores", "Xbox Deal"],
     "unfiltered, best-across-stores is still the answer",
   );
   assert.equal(discoverDetail(db, "both stores").best_discount, 50, "the panel is unfiltered");
-  assert.equal(discoverTallies(db, { store: "XBOX", sale: true }).sale, 1, "the On sale tile counts the same sales the filter shows");
-  assert.equal(discoverTallies(db, { store: "XBOX", sale: true }).all, 2, "and Everything ignores the toggle it would clear");
+  assert.equal(discover(db, { store: "XBOX", sale: true }).tallies.sale, 1, "the On sale tile counts the same sales the filter shows");
+  assert.equal(discover(db, { store: "XBOX", sale: true }).tallies.all, 2, "and Everything ignores the toggle it would clear");
 });
 
 // "A$4.99" and "A$5.00" are the same length, so ranking by the formatted
