@@ -19,23 +19,27 @@ const failed = new Map();
 
 export const failures = (name) => failed.get(name) ?? [];
 
-// Runs [label, fn, measure] steps in order; one failing does not stop the next.
-// Pressed twice, it runs once. Resolves when the last step is done.
-export function start(name, steps) {
+// Runs [label, fn, measure] steps in order, or all at once with `together`; one
+// failing does not stop the others. Pressed twice, it runs once. Resolves when
+// the last step is done.
+export function start(name, steps, { together = false } = {}) {
   if (jobs.has(name)) return jobs.get(name).done;
-  const job = { steps, step: 0 };
+  const job = { steps, together, finished: new Set() };
   jobs.set(name, job);
   failed.delete(name);
-  job.done = (async () => {
-    for (const [label, fn] of steps) {
-      try {
-        await fn();
-      } catch (err) {
-        console.error(`${name}: ${err.message}`);
-        failed.set(name, [...failures(name), `${typeof label === "function" ? label() : label}: ${err.message}`]);
-      }
-      job.step++;
+  const run = async (step) => {
+    const [label, fn] = step;
+    try {
+      await fn();
+    } catch (err) {
+      console.error(`${name}: ${err.message}`);
+      failed.set(name, [...failures(name), `${typeof label === "function" ? label() : label}: ${err.message}`]);
     }
+    job.finished.add(step);
+  };
+  job.done = (async () => {
+    if (together) await Promise.all(steps.map(run));
+    else for (const step of steps) await run(step);
     jobs.delete(name);
   })();
   return job.done;
@@ -48,35 +52,54 @@ export const queue = (name, step) => (jobs.has(name) ? jobs.get(name).steps.push
 
 // Step count is the fallback bar; a step with its own measure (Metacritic asks
 // one appid at a time and can say how many are left) reports that instead.
-function progress(job) {
-  const [name, , measure] = job.steps[job.step] ?? job.steps[job.steps.length - 1];
+// Steps run together are named together, and drop off the label as they finish.
+function progress({ steps, together, finished }) {
+  const left = steps.filter((step) => !finished.has(step));
+  const count = { value: finished.size, max: steps.length };
+  if (together) return { label: `Fetching ${left.map(([name]) => name).join(", ")}`, ...count };
+
+  const [name, , measure] = left[0] ?? steps.at(-1);
   // A step that changes what it is doing — waiting out a rate limit, say —
   // gives its label as a function rather than a string.
   const label = typeof name === "function" ? name() : name;
   const fine = measure?.();
-  return fine?.max
-    ? { label, value: fine.value, max: fine.max, step: job.step + 1, steps: job.steps.length }
-    : { label, value: job.step, max: job.steps.length, step: job.step + 1, steps: job.steps.length };
+  return { label, ...(fine?.max ? fine : count) };
 }
 
 export const running = () => Object.fromEntries([...jobs].map(([name, job]) => [name, progress(job)]));
 
 // Resolving 185k Steam apps then pricing ~1,900 of them: minutes, not seconds,
-// so it is a button rather than part of any Sync.
+// so it is a button rather than part of any Sync. Each source is its own host
+// with its own limits, so they run together. GOG and Xbox need no login; Steam
+// and gg.deals are asked only when there is a Connection to ask with.
 export function refreshPrices(db) {
   const steam = credential(db, "steam")?.data;
   const gg = credential(db, "ggdeals")?.data;
-  return start("prices", [
-    // GOG and Xbox are unauthenticated, so they run whether or not Steam is
-    // connected — one store failing must not cost you the other's prices.
-    ["Resolving Steam app ids", () => steam && syncAppIds(db, steam)],
-    ["Pricing the Steam catalogue", () => steam && fetchPrices(db)],
-    ["Pricing the GOG catalogue", () => gog.syncCatalogue(db)],
-    ["Pricing the Xbox catalogue", () => xbox.syncCatalogue(db)],
-    // A Market Low is not a Store price (docs/adr/0006), but it is fetched on
-    // the same press: 24 requests against an hourly-refreshed source.
-    ["Fetching gg.deals market lows", () => gg?.key && fetchMarketLows(db, gg)],
-  ]);
+  // Steam's prices and gg.deals' Market Lows are both asked for by appid, so
+  // both wait for the app list. If it fails, the ids from last time still do.
+  let appIds;
+  return start(
+    "prices",
+    [
+      steam && ["Steam", async () => {
+        appIds = syncAppIds(db, steam);
+        try {
+          await appIds;
+        } finally {
+          await fetchPrices(db);
+        }
+      }],
+      ["GOG", () => gog.syncCatalogue(db)],
+      ["Xbox", () => xbox.syncCatalogue(db)],
+      // A Market Low is not a Store price (docs/adr/0006), but it is fetched on
+      // the same press: 24 requests against an hourly-refreshed source.
+      gg?.key && ["gg.deals", async () => {
+        await appIds?.catch(() => {}); // Steam's step reports it
+        await fetchMarketLows(db, gg);
+      }],
+    ].filter(Boolean),
+    { together: true },
+  );
 }
 
 // One press works through everything still pending. fetchMetacritic stops when
