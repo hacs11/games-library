@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { open } from "./db.js";
 import { saveCredential } from "./connection.js";
-import { failures, queue, refreshPrices, refreshScores, running, start } from "./refresh.js";
+import { dueSources, failures, priceRefreshes, queue, refreshPrices, refreshScores, running, start } from "./refresh.js";
+import { fetchPrices } from "./steam.js";
 import { connectPage } from "./views.js";
 
 const withFetch = async (handler, fn) => {
@@ -106,4 +107,51 @@ test("a Steam app list that fails still prices by the appids already known", asy
   () => refreshPrices(db));
   assert.equal(db.prepare("SELECT final_cents c FROM catalogue_price WHERE store = 'steam'").get().c, 100);
   assert.ok(failures("prices").some((f) => /^Steam: Steam app list returned 503/.test(f)));
+});
+
+test("prices refresh once a day, and one that failed is retried alone after an hour", () => {
+  const db = open(":memory:");
+  const now = Date.parse("2026-12-22T12:00:00Z");
+  const ago = (h) => new Date(now - h * 3_600_000).toISOString();
+  assert.deepEqual(dueSources(db, now), ["GOG", "Xbox"], "never asked is due; Steam has no Connection to ask with");
+
+  const set = (source, attempted, completed, error = null) =>
+    db.prepare("INSERT OR REPLACE INTO price_refresh VALUES (?, ?, ?, ?)").run(source, ago(attempted), completed && ago(completed), error);
+  set("GOG", 23, 22);
+  set("Xbox", 2, 26, "Xbox browse returned 503");
+  assert.deepEqual(dueSources(db, now), ["Xbox"]);
+  set("Xbox", 2, 26);
+  assert.deepEqual(dueSources(db, now), ["Xbox"], "interrupted by a restart: no error, but not finished either");
+  set("Xbox", 0.5, null, "no");
+  assert.deepEqual(dueSources(db, now), []);
+  set("GOG", 24, 23.9);
+  assert.deepEqual(dueSources(db, now), ["GOG"]);
+});
+
+test("a price refresh cut short by a rate limit says how far it got, and keeps saying it", async () => {
+  const db = open(":memory:");
+  saveCredential(db, "steam", { api_key: "k" });
+  db.exec("INSERT INTO gfn_entry (title, norm_title, store) VALUES ('Hades', 'hades', 'STEAM')");
+  db.exec("INSERT INTO steam_app (norm_title, appid) VALUES ('hades', '1')");
+  db.exec("INSERT INTO catalogue_price (store, store_id, final_cents, fetched_at) VALUES ('steam', '1', 500, '2026-12-01')");
+  await withFetch(async (url) =>
+    String(url).includes("GetAppList")
+      ? Response.json({ response: { apps: [{ appid: 1, name: "Hades" }] } })
+      : new Response("", { status: 429 }),
+  () => refreshPrices(db, ["Steam"]));
+
+  const [steam] = priceRefreshes(db);
+  assert.match(steam.error, /Steam answered for 0 of 1 titles/);
+  assert.equal(steam.completed_at, null);
+  assert.equal(db.prepare("SELECT final_cents c FROM catalogue_price").get().c, 500, "the older price is kept");
+  const html = connectPage([], 0, {}, { refreshes: priceRefreshes(db), prices: { fetched: new Date().toISOString(), steam: { priced: 1 }, gog: {}, xbox: {} } });
+  assert.match(html, /Steam answered for 0 of 1 titles/);
+  assert.doesNotMatch(html, /synced today/);
+});
+
+test("a bare null from Steam is no answer, not a catalogue that lost its prices", async () => {
+  const db = owning("1");
+  db.exec("INSERT INTO catalogue_price (store, store_id, final_cents, fetched_at) VALUES ('steam', '1', 500, 'then')");
+  await withFetch(async () => Response.json(null), () => assert.rejects(fetchPrices(db, { delay: 0 }), /0 of 1/));
+  assert.equal(db.prepare("SELECT final_cents c FROM catalogue_price").get().c, 500);
 });

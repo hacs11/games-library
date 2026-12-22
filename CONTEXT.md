@@ -44,6 +44,10 @@ _Avoid_: Orphan, unlinked game, conflict
 The cheapest price gg.deals can see for a Game anywhere, together with its all-time low. It names no Store, so it sits beside the per-store prices and is never one of them (docs/adr/0006).
 _Avoid_: Best price, lowest price, deal
 
+**Price History**:
+What each Store has charged for a Game since this app began watching, one entry per change. It covers every Store that can be priced, whether or not GeForce NOW streams the Game from it (docs/adr/0007).
+_Avoid_: Price log, trend, chart
+
 **Keyshop**:
 A reseller of game keys, priced by gg.deals separately from retail. A keyshop grants no Entitlement this library can read, so its price is shown labelled and on its own.
 _Avoid_: Grey market, third-party store, reseller store

@@ -1,4 +1,5 @@
 import { replaceAll } from "./db.js";
+import { historyWriter } from "./history.js";
 import { normaliseTitle } from "./match.js";
 
 // Where each priced Store's title→id table lives. Epic is absent on purpose
@@ -49,6 +50,10 @@ function resolveTitles(products) {
   return { byName, ambiguous };
 }
 
+// Why a refresh that stopped partway is not a finished one.
+export const cutShort = (source, answered, asked) =>
+  `${source} answered for ${answered} of ${asked} titles; the rest keep their older prices`;
+
 // A price is { currency, final_cents, initial_cents, discount_percent,
 // formatted }. A missing one is recorded as nulls: asked, and it has none.
 export function priceWriter(db, store) {
@@ -58,11 +63,14 @@ export function priceWriter(db, store) {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const now = new Date().toISOString();
-  return (id, p) =>
+  const remember = historyWriter(db, store, now);
+  return (id, p) => {
     save.run(
       store, id, p?.currency ?? null, p?.final_cents ?? null, p?.initial_cents ?? null,
       p?.discount_percent ?? null, p?.formatted ?? null, now,
     );
+    remember(id, p);
+  };
 }
 
 // Replaces what is known of a Store's catalogue with `products`, each
@@ -77,8 +85,17 @@ export function replaceCatalogue(db, store, products) {
   const priced = products.some((p) => "price" in p);
   const app = db.prepare(`INSERT INTO ${table} (norm_title, ${column}) VALUES (?, ?)`);
   const save = priceWriter(db, store);
+  const remember = historyWriter(db, store, new Date().toISOString());
 
   replaceAll(db, () => {
+    // A product the Store no longer lists stops having a price today, rather
+    // than appearing to hold its last one for ever.
+    if (priced) {
+      const kept = new Set([...byName.values()].map((p) => p.id));
+      for (const { store_id } of db.prepare("SELECT store_id FROM catalogue_price WHERE store = ?").all(store)) {
+        if (!kept.has(store_id)) remember(store_id, null);
+      }
+    }
     db.exec(`DELETE FROM ${table}`);
     if (priced) db.prepare("DELETE FROM catalogue_price WHERE store = ?").run(store);
     for (const [key, { id, price }] of byName) {

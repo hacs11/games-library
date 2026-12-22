@@ -1,4 +1,4 @@
-import { priceWriter, replaceCatalogue } from "./sweep.js";
+import { cutShort, priceWriter, replaceCatalogue } from "./sweep.js";
 
 const OWNED = "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/";
 
@@ -100,21 +100,26 @@ export async function syncAppIds(db, { api_key }) {
   return replaceCatalogue(db, "steam", products);
 }
 
+// Everything a panel can show a price history for: the whole GeForce NOW
+// catalogue and every Game you own. Your own Steam copies go by their appid,
+// which prices the ones whose title is claimed by two products.
+const PRICED_APPIDS = `SELECT a.appid FROM gfn_entry g JOIN steam_app a ON a.norm_title = g.norm_title
+          UNION
+         SELECT a.appid FROM game g JOIN steam_app a ON a.norm_title = g.norm_title WHERE g.is_game = 1
+          UNION
+         SELECT store_game_id FROM entitlement WHERE store = 'steam'`;
+
 // appdetails takes 100 appids at a time when asked only for price, so the
-// whole catalogue costs about twenty requests rather than two thousand.
+// whole catalogue costs about thirty requests rather than three thousand.
+//
+// A batch that goes unanswered keeps the prices it had, and the run ends by
+// saying how many: those prices are old, and nothing else would show it.
 export async function fetchPrices(db, { delay = 1200 } = {}) {
-  const appids = db
-    .prepare(
-      `SELECT DISTINCT a.appid
-         FROM gfn_entry g
-         JOIN steam_app a ON a.norm_title = g.norm_title
-        WHERE g.store = 'STEAM'`,
-    )
-    .all()
-    .map((r) => r.appid);
+  const appids = db.prepare(PRICED_APPIDS).all().map((r) => r.appid);
 
   const save = priceWriter(db, "steam");
   let priced = 0;
+  let answered = 0;
   for (let i = 0; i < appids.length; i += 100) {
     const batch = appids.slice(i, i + 100);
     if (i > 0) await new Promise((r) => setTimeout(r, delay));
@@ -124,9 +129,13 @@ export async function fetchPrices(db, { delay = 1200 } = {}) {
     if (res.status === 429) break;
     if (!res.ok) continue;
 
-    const json = await res.json().catch(() => ({}));
+    // Steam also answers a request it will not serve with a bare `null`. That
+    // is no answer, not a hundred titles that lost their price.
+    const json = await res.json().catch(() => null);
+    if (!json) continue;
+    answered += batch.length;
     for (const appid of batch) {
-      const p = json?.[appid]?.data?.price_overview;
+      const p = json[appid]?.data?.price_overview;
       // A free or unpriced app is recorded as a null price, not skipped, so it
       // is not re-asked on every refresh.
       save(appid, p && {
@@ -139,5 +148,6 @@ export async function fetchPrices(db, { delay = 1200 } = {}) {
       if (p?.final != null) priced++;
     }
   }
+  if (answered < appids.length) throw new Error(cutShort("Steam", answered, appids.length));
   return { asked: appids.length, priced };
 }
