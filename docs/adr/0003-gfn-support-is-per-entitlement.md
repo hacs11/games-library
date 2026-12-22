@@ -12,7 +12,7 @@ NVIDIA's file is still fetched for exactly one thing: its Steam entries carry th
 
 ## Consequences
 
-Pentanet's variant ids are NVIDIA's own, not store ids, so every Store except Steam matches on normalised title alone. A missing badge means "not found in the catalogue", which is weaker than "will not stream" — the UI says so rather than asserting a negative.
+Pentanet's variant ids are NVIDIA's own, not store ids, so matching is by normalised title. Stores rename products, so an Entitlement's own title is only the first tried: a Steam appid also leads to the names Steam's own catalogue has for it (its owned-games list still says *BioShock Remastered* where the catalogue and GeForce NOW say *BioShock: Legacy Edition*), and an entry matched before is kept while the catalogue still lists it. A trailing year is never stripped to force a match: *Prey (2006)* is not *Prey*. A missing badge means "not found in the catalogue", which is weaker than "will not stream" — the UI says so rather than asserting a negative.
 
 Only 12 of the 3,242 variants are GOG, so a large GOG library comes back almost entirely unsupported. That is an accurate answer, not a matching failure.
 

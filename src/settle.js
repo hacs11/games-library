@@ -56,7 +56,8 @@ export function mergeGames(db, fromId, intoId) {
 const GFN_STORE = { steam: "STEAM", gog: "GOG", epic: "EPIC", xbox: "XBOX" };
 
 // Pentanet's variant ids are NVIDIA's own, not store ids, so there is nothing
-// to match on but the title — per store, never across.
+// to match on but the title — per store, never across. Stores rename their
+// products, though, so the Entitlement's own title is only the first one tried.
 function applyGfn(db) {
   const byTitle = new Map();
   const byAppid = new Map();
@@ -65,14 +66,30 @@ function applyGfn(db) {
     if (e.store) byTitle.set(`${e.store} ${e.norm_title}`, { status: e.status, title: e.norm_title });
   }
 
+  // Steam's owned-games list can go on saying "BioShock Remastered" long after
+  // its catalogue, and GeForce NOW, say "BioShock: Legacy Edition". The appid is
+  // the same in both, so it leads to every name the catalogue has for it.
+  const steamTitles = new Map();
+  for (const a of db.prepare("SELECT appid, norm_title FROM steam_app").all()) {
+    steamTitles.set(a.appid, [...(steamTitles.get(a.appid) ?? []), a.norm_title]);
+  }
+
   const update = db.prepare("UPDATE entitlement SET gfn_status = ?, gfn_title = ? WHERE id = ?");
-  for (const row of db.prepare("SELECT id, store, store_game_id, store_title FROM entitlement").all()) {
+  for (const row of db.prepare("SELECT id, store, store_game_id, store_title, gfn_title FROM entitlement").all()) {
     // Steam gets the exact appid first and the title as a fallback: the appid
     // list is partial, so a miss there is not an answer.
+    const steam = row.store === "steam";
+    const titles = [
+      normaliseTitle(row.store_title),
+      ...((steam && steamTitles.get(row.store_game_id)) || []),
+      // The entry it matched before: a Store renaming a product ("BioShock" to
+      // "BioShock (2007)") is not GeForce NOW dropping it. An entry that has
+      // left the catalogue is not in byTitle, so this cannot outlive it.
+      row.gfn_title,
+    ];
     const hit =
-      (row.store === "steam" ? byAppid.get(row.store_game_id) : null) ??
-      byTitle.get(`${GFN_STORE[row.store]} ${normaliseTitle(row.store_title)}`) ??
-      null;
+      (steam ? byAppid.get(row.store_game_id) : null) ??
+      titles.map((t) => byTitle.get(`${GFN_STORE[row.store]} ${t}`)).find(Boolean);
     update.run(hit?.status ?? null, hit?.title ?? null, row.id);
   }
 }

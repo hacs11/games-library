@@ -4,7 +4,7 @@ import { listGames, open } from "./db.js";
 import { saveCredential } from "./connection.js";
 import { syncGfn } from "./gfn.js";
 import { syncStore } from "./sync.js";
-import { confirmMatch, settleArrivals } from "./settle.js";
+import { confirmMatch, settle, settleArrivals } from "./settle.js";
 import { addTitles, XBOX } from "./xbox.js";
 
 const GFN = [{
@@ -59,3 +59,40 @@ test("confirming a match settles from what is stored, without asking IGDB", () =
     confirmMatch(db, db.prepare("SELECT id FROM entitlement").get().id, "Hades");
     assert.equal(listGames(db)[0].cover_url, "https://gfn/hades.jpg");
   }));
+
+// docs/adr/0003. A library with one Steam Entitlement and a GeForce NOW catalogue.
+const owned = (appid, title, ...listed) => {
+  const db = open(":memory:");
+  db.prepare("INSERT INTO entitlement (store, store_game_id, store_title, first_seen, last_seen) VALUES ('steam', ?, ?, '', '')").run(appid, title);
+  for (const [store, norm] of listed) {
+    db.prepare("INSERT INTO gfn_entry (title, norm_title, store, status) VALUES (?, ?, ?, 'AVAILABLE')").run(norm, norm, store);
+  }
+  settle(db);
+  return db;
+};
+const support = (db) => db.prepare("SELECT gfn_title FROM entitlement").get().gfn_title;
+
+test("a Steam Entitlement matches GeForce NOW by the name Steam's catalogue has for its appid", () => {
+  const db = owned("409710", "BioShock Remastered", ["STEAM", "bioshock legacy edition"]);
+  assert.equal(support(db), null, "the owned-games title alone finds nothing");
+  db.exec("INSERT INTO steam_app (norm_title, appid) VALUES ('bioshock legacy edition', '409710')");
+  settle(db);
+  assert.equal(support(db), "bioshock legacy edition");
+});
+
+test("the name Steam's catalogue has never borrows another Store's support", () => {
+  const db = owned("409710", "BioShock Remastered", ["EPIC", "bioshock legacy edition"]);
+  db.exec("INSERT INTO steam_app (norm_title, appid) VALUES ('bioshock legacy edition', '409710')");
+  settle(db);
+  assert.equal(support(db), null);
+});
+
+test("a Store renaming a product keeps its support until GeForce NOW drops the entry", () => {
+  const db = owned("7670", "BioShock", ["STEAM", "bioshock"]);
+  db.exec("UPDATE entitlement SET store_title = 'BioShock (2007)'");
+  settle(db);
+  assert.equal(support(db), "bioshock");
+  db.exec("DELETE FROM gfn_entry");
+  settle(db);
+  assert.equal(support(db), null);
+});
