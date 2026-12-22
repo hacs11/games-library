@@ -891,7 +891,7 @@ const catalogueUrl = (store, title) => {
   }[store] ?? "#";
 };
 
-export const xboxPage = (items, stats = {}) => `
+export const xboxPage = (items, stats = {}, job = null) => `
 ${title("Xbox", {
   intro: "Xbox Play Anywhere titles, typed in by hand — Xbox publishes no library API, so nothing re-checks them.",
 })}
@@ -914,6 +914,7 @@ ${title("Xbox", {
 <form method="post" action="/xbox/add">
   <textarea class="input" name="pasted" placeholder="Halo Infinite&#10;Forza Horizon 5&#10;Starfield" required></textarea>
   <div style="margin-top:10px"><button class="btn btn-primary">Add titles</button></div>
+  ${job ? `<div style="margin-top:12px">${jobBar("xbox", job)}</div>` : ""}
 </form>
 ${
   items.length === 0

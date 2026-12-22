@@ -7,11 +7,12 @@ import {
 } from "./db.js";
 import { connections, credential, failed, saveCredential, staleSources } from "./connection.js";
 import { syncStore } from "./sync.js";
-import { syncGfn, applyGfn } from "./gfn.js";
+import { syncGfn } from "./gfn.js";
+import { confirmMatch, mergeGames, settleArrivals } from "./settle.js";
 import { fetchMetacritic, pendingCount, syncAppIds, fetchPrices } from "./steam.js";
 import { fetchMarketLows } from "./ggdeals.js";
-import { matchEntitlements, mergeGames, rateGames, resolveGame } from "./match.js";
-import { identify, identifyByName, criticScores } from "./igdb.js";
+import { rateGames } from "./match.js";
+import { criticScores } from "./igdb.js";
 import * as gog from "./gog.js";
 import * as epic from "./epic.js";
 import * as xbox from "./xbox.js";
@@ -63,6 +64,11 @@ function start(name, steps) {
     }
   })().finally(() => jobs.delete(name));
 }
+
+// For work that must not be skipped when it is already running: a second paste
+// adds titles the first match has already gone past. The running job walks the
+// same array, so a step added to it is picked up.
+const queue = (name, step) => (jobs.has(name) ? jobs.get(name).steps.push(step) : start(name, [step]));
 
 // Step count is the fallback bar; a step with its own measure (Metacritic asks
 // one appid at a time and can say how many are left) reports that instead.
@@ -179,11 +185,9 @@ const routes = {
     html(res, page("Unmatched", unmatchedPage(unmatched(db, after), gameTitles(db)), "/unmatched"));
   },
 
-  // Confirming locks the Entitlement so no later Sync can re-guess it.
   "POST /unmatched": async (req, res) => {
     const { id, title } = await body(req);
-    db.prepare("UPDATE entitlement SET game_id = ?, locked = 1, confidence = 'manual' WHERE id = ?")
-      .run(resolveGame(db, title.trim()), Number(id));
+    confirmMatch(db, id, title);
     seeOther(res, "/unmatched");
   },
 
@@ -201,6 +205,7 @@ const routes = {
   },
 
   "GET /xbox": (_req, res) => {
+    const job = jobs.get("xbox");
     const items = xbox.list(db);
     html(res, page("Xbox", xboxPage(items, {
       owned: items.length,
@@ -209,16 +214,16 @@ const routes = {
         `SELECT count(*) c FROM entitlement x WHERE x.store = 'xbox'
            AND EXISTS (SELECT 1 FROM entitlement o WHERE o.game_id = x.game_id AND o.store <> 'xbox')`,
       ).get().c,
-    }), "/xbox"));
+    }, job && progress(job)), "/xbox"));
   },
 
-  // Pasted titles are matched immediately: Xbox has no Sync to do it later.
+  // Pasted titles are matched straight away — Xbox has no Sync to do it later —
+  // but in the background, because it asks IGDB as many questions as a Sync.
   "POST /xbox/add": async (req, res) => {
     const { pasted } = await body(req);
     if (pasted?.trim()) {
       xbox.addTitles(db, pasted);
-      await matchEntitlements(db, xbox.XBOX, identify, identifyByName);
-      applyGfn(db);
+      queue("xbox", ["Matching your Xbox titles", () => settleArrivals(db, xbox.XBOX)]);
     }
     seeOther(res, "/xbox");
   },

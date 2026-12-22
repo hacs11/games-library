@@ -139,7 +139,7 @@ test("merging moves a Game's Entitlements and locks the decision", async () => {
   const [a, b] = db.prepare("SELECT id, title FROM game ORDER BY title").all();
   assert.equal(db.prepare("SELECT count(*) c FROM game").get().c, 2);
 
-  const { mergeGames } = await import("./match.js");
+  const { mergeGames } = await import("./settle.js");
   assert.equal(mergeGames(db, b.id, a.id), true);
 
   assert.equal(db.prepare("SELECT count(*) c FROM game").get().c, 1, "the merged-away Game is gone");
@@ -158,7 +158,7 @@ test("merging moves a Game's Entitlements and locks the decision", async () => {
 
 test("merging refuses nonsense rather than corrupting the library", async () => {
   const db = await seeded("steam", "Agony");
-  const { mergeGames } = await import("./match.js");
+  const { mergeGames } = await import("./settle.js");
   const game = db.prepare("SELECT id FROM game").get();
   assert.equal(mergeGames(db, game.id, game.id), false, "a game cannot merge into itself");
   assert.equal(mergeGames(db, game.id, 99999), false, "nor into one that does not exist");

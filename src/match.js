@@ -22,6 +22,11 @@ export function resolveGame(db, title) {
     .get(title, norm).id;
 }
 
+// A Game exists only to hold Entitlements; anything that moves or removes one
+// can leave a Game behind.
+export const dropEmptyGames = (db) =>
+  db.exec("DELETE FROM game WHERE id NOT IN (SELECT game_id FROM entitlement WHERE game_id IS NOT NULL)");
+
 // Store junk: demos, soundtracks, editors and the like. These words are only
 // ever suffixes on store artifacts, never on a real game's title.
 const NON_GAME = /\b(demo|soundtrack|ost|playtest|beta|pre-?game editor|editor|resource archiver|dedicated server|sdk|artbook|art book|wallpapers?|season pass|trailer|bonus content|test server)\b/i;
@@ -103,26 +108,9 @@ export async function matchEntitlements(db, store, identify, identifyByName = nu
       fallback++;
     }
   }
-  // A Game exists only to hold Entitlements; re-matching can leave one behind.
-  db.exec("DELETE FROM game WHERE id NOT IN (SELECT game_id FROM entitlement WHERE game_id IS NOT NULL)");
+  dropEmptyGames(db);
 
   return { igdb, named, fallback };
-}
-
-// Merge one Game into another: an explicit decision, so the moved Entitlements
-// are locked and no later Sync can split them apart again.
-export function mergeGames(db, fromId, intoId) {
-  if (!fromId || !intoId || Number(fromId) === Number(intoId)) return false;
-  const into = db.prepare("SELECT id FROM game WHERE id = ?").get(Number(intoId));
-  if (!into) return false;
-
-  // Both sides are locked, not just the ones that moved: leaving the target
-  // unlocked lets a later match reassign it and split the pair from the other
-  // end, stranding the Entitlements that were moved onto it.
-  db.prepare("UPDATE entitlement SET game_id = ?, locked = 1, confidence = 'manual' WHERE game_id IN (?, ?)")
-    .run(Number(intoId), Number(fromId), Number(intoId));
-  db.exec("DELETE FROM game WHERE id NOT IN (SELECT game_id FROM entitlement WHERE game_id IS NOT NULL)");
-  return true;
 }
 
 // Deliberately narrow: only things that cannot be launched at all are hidden.
@@ -154,8 +142,14 @@ export async function classifyGames(db, fetchTypes) {
     if (!playable) hidden++;
   }
 
-  // Unidentified Games fall back to the title, matched against the store title
-  // as well: IGDB-canonical titles rarely carry the junk suffix that gives it away.
+  return { hidden: hidden + hideJunk(db) };
+}
+
+// Unidentified Games fall back to the title, matched against the store title as
+// well: IGDB-canonical titles rarely carry the junk suffix that gives it away.
+export function hideJunk(db) {
+  const set = db.prepare("UPDATE game SET is_game = ? WHERE id = ?");
+  let hidden = 0;
   for (const g of db.prepare("SELECT id, title FROM game WHERE igdb_id IS NULL").all()) {
     const titles = db
       .prepare("SELECT store_title FROM entitlement WHERE game_id = ?")
@@ -165,8 +159,18 @@ export async function classifyGames(db, fetchTypes) {
     set.run(junk ? 0 : 1, g.id);
     if (junk) hidden++;
   }
+  return hidden;
+}
 
-  return { hidden };
+// Whatever a Game is missing, from the GeForce NOW catalogue.
+export function fillArtwork(db) {
+  db.exec(`
+    UPDATE game SET
+      cover_url = coalesce(cover_url, (SELECT image_url FROM gfn_entry WHERE norm_title = game.norm_title AND image_url IS NOT NULL LIMIT 1)),
+      genres    = coalesce(genres,    (SELECT genres    FROM gfn_entry WHERE norm_title = game.norm_title AND genres    IS NOT NULL LIMIT 1)),
+      studio    = coalesce(studio,    (SELECT publisher FROM gfn_entry WHERE norm_title = game.norm_title AND publisher IS NOT NULL LIMIT 1))
+    WHERE cover_url IS NULL OR genres IS NULL OR studio IS NULL
+  `);
 }
 
 // Cover art and genres: IGDB where the Game is identified, the GeForce NOW
@@ -189,22 +193,11 @@ export async function enrichGames(db, fetchArtwork) {
     }
   }
 
-  db.exec(`
-    UPDATE game SET
-      cover_url = coalesce(cover_url, (SELECT image_url FROM gfn_entry WHERE norm_title = game.norm_title AND image_url IS NOT NULL LIMIT 1)),
-      genres    = coalesce(genres,    (SELECT genres    FROM gfn_entry WHERE norm_title = game.norm_title AND genres    IS NOT NULL LIMIT 1)),
-      studio    = coalesce(studio,    (SELECT publisher FROM gfn_entry WHERE norm_title = game.norm_title AND publisher IS NOT NULL LIMIT 1))
-    WHERE cover_url IS NULL OR genres IS NULL OR studio IS NULL
-  `);
-
+  fillArtwork(db);
   return db.prepare("SELECT count(*) c FROM game WHERE cover_url IS NOT NULL").get().c;
 }
 
-// Metacritic where Steam has it, IGDB's critic aggregate everywhere else. The
-// source is stored alongside the number: they are not the same measurement and
-// the UI must not pretend otherwise.
-export async function rateGames(db, fetchCritics) {
-  // Steam first, so a real Metacritic score always wins over an aggregate.
+export function applyMetacritic(db) {
   db.exec(`
     UPDATE game SET
       rating = (SELECT r.score FROM steam_rating r
@@ -218,6 +211,14 @@ export async function rateGames(db, fetchCritics) {
                     JOIN entitlement e ON e.store_game_id = r.appid AND e.store = 'steam'
                    WHERE e.game_id = game.id AND r.score IS NOT NULL)
   `);
+}
+
+// Metacritic where Steam has it, IGDB's critic aggregate everywhere else. The
+// source is stored alongside the number: they are not the same measurement and
+// the UI must not pretend otherwise.
+export async function rateGames(db, fetchCritics) {
+  // Steam first, so a real Metacritic score always wins over an aggregate.
+  applyMetacritic(db);
 
   const rest = db
     .prepare("SELECT id, igdb_id FROM game WHERE igdb_id IS NOT NULL AND rating_source IS NOT 'metacritic'")

@@ -1,6 +1,5 @@
 import { credential, failed, succeeded } from "./connection.js";
-import { matchEntitlements, classifyGames, enrichGames, rateGames } from "./match.js";
-import { identify, identifyByName, gameTypes, artwork, criticScores } from "./igdb.js";
+import { settleArrivals } from "./settle.js";
 import { fetchOwnedGames as steam } from "./steam.js";
 import { fetchOwnedGames as gog } from "./gog.js";
 import { fetchOwnedGames as epic } from "./epic.js";
@@ -46,11 +45,7 @@ async function sync(db, store, fetcher, cred) {
     upsert.run(store, e.store_game_id, e.store_title, e.alt_id ?? null, e.playtime_minutes ?? null, now, now);
   }
 
-  await matchEntitlements(db, store, identify, identifyByName);
-  await classifyGames(db, gameTypes);
-  await enrichGames(db, artwork);
-  await rateGames(db, criticScores);
-
+  await settleArrivals(db, store);
   succeeded(db, store, now);
 
   return entitlements.length;

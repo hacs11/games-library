@@ -30,7 +30,7 @@ Writing to `data/library.db` from the host while the container is up corrupts th
 
 ## Architecture
 
-**Entitlement → Game.** `sync.js` fetches a Store's Entitlements, upserts them with `game_id` left null, then hands over to `match.js` — which owns Game assignment, IGDB identification, artwork, genres and ratings, in that order. Each Store syncs alone: a failure marks that Store's credential and leaves every other Store untouched. Entitlements that stop appearing are never deleted.
+**Entitlement → Game.** `sync.js` fetches a Store's Entitlements, upserts them with `game_id` left alone, then hands over to `settle.js` — the one way in for anything that changes an Entitlement. `settleArrivals` asks IGDB about new ones (identification, artwork, genres and ratings, in that order, in `match.js`); `settle` works only from what is stored, so confirming, merging and removing stay instant. `connection.js` is the only module that touches `store_credential`. Each Store syncs alone: a failure marks that Store's credential and leaves every other Store untouched. Entitlements that stop appearing are never deleted.
 
 **ADR-0003 governs anything per-store.** The `sells()` clause in `db.js` exists because of it: a price is only shown for a Store that GeForce NOW actually lists that title under. Without it a GOG sale badges a Steam-only title −95% next to Steam's full price — this happened. Any new per-store attribute needs the same treatment.
 

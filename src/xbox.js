@@ -1,4 +1,5 @@
 import { normaliseTitle } from "./match.js";
+import { settle } from "./settle.js";
 import { replaceCatalogue } from "./sweep.js";
 
 // Xbox has no reachable "what do I own" endpoint, so its Entitlements are typed
@@ -44,8 +45,7 @@ export const list = (db) =>
 
 export function remove(db, id) {
   db.prepare("DELETE FROM entitlement WHERE id = ? AND store = ?").run(Number(id), XBOX);
-  // A Game exists only to hold Entitlements.
-  db.exec("DELETE FROM game WHERE id NOT IN (SELECT game_id FROM entitlement WHERE game_id IS NOT NULL)");
+  settle(db);
 }
 
 // The Xbox storefront's own browse API, the one www.xbox.com calls: id, title

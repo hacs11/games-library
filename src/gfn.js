@@ -1,6 +1,7 @@
 import { normaliseTitle } from "./match.js";
 import { replaceAll } from "./db.js";
 import { failed, succeeded } from "./connection.js";
+import { settle } from "./settle.js";
 
 // Pentanet's own catalogue for the Australian GeForce NOW alliance region.
 // NVIDIA's static "supported-public-game-list" file was used first and is
@@ -13,9 +14,6 @@ const PAGE_SIZE = 100;
 // an appid is exact where a title is not. It adds Steam matches, never removes
 // them, so a failure to fetch it is not a failed Sync.
 const NVIDIA_LIST = "https://static.nvidiagrid.net/supported-public-game-list/locales/gfnpc-en-AU.json";
-
-// Pentanet's appStore values for the Stores we sync.
-const GFN_STORE = { steam: "STEAM", gog: "GOG", epic: "EPIC", xbox: "XBOX" };
 
 async function page(n) {
   const res = await fetch(`${API}/${n}/${PAGE_SIZE}`, { headers: { Accept: "application/json" } });
@@ -91,33 +89,8 @@ async function sync(db) {
     console.error(`Steam appid list unavailable, titles only: ${err.message}`);
   }
 
-  applyGfn(db);
+  settle(db);
   succeeded(db, "gfn", new Date().toISOString());
 
   return { games: games.length, variants: rows, appids };
-}
-
-// Pentanet's variant ids are NVIDIA's own, not store ids, so there is nothing
-// to match on but the title — per store, never across.
-export function applyGfn(db) {
-  const byTitle = new Map();
-  const byAppid = new Map();
-  for (const e of db.prepare("SELECT norm_title, store, steam_appid, status FROM gfn_entry").all()) {
-    if (e.steam_appid) byAppid.set(e.steam_appid, { status: e.status, title: e.norm_title });
-    if (e.store) byTitle.set(`${e.store} ${e.norm_title}`, { status: e.status, title: e.norm_title });
-  }
-
-  const update = db.prepare("UPDATE entitlement SET gfn_status = ?, gfn_title = ? WHERE id = ?");
-  let matched = 0;
-  for (const row of db.prepare("SELECT id, store, store_game_id, store_title FROM entitlement").all()) {
-    // Steam gets the exact appid first and the title as a fallback: the appid
-    // list is partial, so a miss there is not an answer.
-    const hit =
-      (row.store === "steam" ? byAppid.get(row.store_game_id) : null) ??
-      byTitle.get(`${GFN_STORE[row.store]} ${normaliseTitle(row.store_title)}`) ??
-      null;
-    update.run(hit?.status ?? null, hit?.title ?? null, row.id);
-    if (hit) matched++;
-  }
-  return matched;
 }

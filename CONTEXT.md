@@ -24,6 +24,10 @@ _Avoid_: Cross-buy, Xbox PC, Game Pass
 A user-triggered fetch of the current Entitlements from one Store, which updates the local record of what that Store says is owned.
 _Avoid_: Import, refresh, scrape
 
+**Settle**:
+Bringing every Game up to date with its Entitlements after they change: which Game each belongs to, what is hidden, artwork, scores and GeForce NOW support. A Sync fetches from one Store and then settles; so does pasting Xbox titles, confirming a match or merging.
+_Avoid_: Reconcile, process, refresh
+
 **Connection**:
 The stored state of one outside source — its credential, where it needs one, and whether it last worked. Stores have one, and so do IGDB, gg.deals and GeForce NOW, which are not Stores. Connections expire and are re-established by hand.
 _Avoid_: Login, session, auth
