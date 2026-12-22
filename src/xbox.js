@@ -1,5 +1,5 @@
-import { addEditions, normaliseTitle } from "./match.js";
-import { replaceAll } from "./db.js";
+import { normaliseTitle } from "./match.js";
+import { replaceCatalogue } from "./sweep.js";
 
 // Xbox has no reachable "what do I own" endpoint, so its Entitlements are typed
 // in by hand (docs/adr/0002). There is no Sync to correct a mistake with, which
@@ -66,8 +66,7 @@ const cents = (n) => (Number.isFinite(n) ? Math.round(n * 100) : null);
 // 25 a page is fixed — ItemCount and its spellings are all ignored — so the
 // whole catalogue is about a hundred requests.
 export async function syncCatalogue(db, { pages = 200 } = {}) {
-  const byName = new Map();
-  const ambiguous = new Set();
+  const products = [];
   let ct = null;
 
   for (let page = 0; page < pages; page++) {
@@ -90,10 +89,20 @@ export async function syncCatalogue(db, { pages = 200 } = {}) {
     const json = await res.json();
 
     for (const p of Object.values(json.productSummaries ?? {})) {
-      const key = normaliseTitle(p.title ?? "");
-      if (!key) continue;
-      if (byName.has(key) && byName.get(key).id !== p.productId) ambiguous.add(key);
-      else byName.set(key, { id: p.productId, price: p.specificPrices?.purchaseable?.[0] });
+      const price = p.specificPrices?.purchaseable?.[0];
+      const final_cents = cents(price?.listPrice);
+      products.push({
+        id: p.productId,
+        title: p.title,
+        price: {
+          currency: price?.currency,
+          final_cents,
+          initial_cents: cents(price?.msrp),
+          // The service returns 19.999998 for a fifth off.
+          discount_percent: price?.discountPercentage > 0 ? Math.round(price.discountPercentage) : null,
+          formatted: final_cents == null ? null : `A$${price.listPrice.toFixed(2)}`,
+        },
+      });
     }
 
     ct = json.channels?.all?.encodedCT;
@@ -101,45 +110,5 @@ export async function syncCatalogue(db, { pages = 200 } = {}) {
     // is the only end-of-catalogue signal the response gives.
     if (!ct || !JSON.parse(Buffer.from(ct, "base64").toString()).HasMore) break;
   }
-  addEditions(byName, ambiguous);
-
-  if (byName.size === 0) throw new Error("Xbox catalogue came back empty; keeping the previous one.");
-
-  const now = new Date().toISOString();
-  const app = db.prepare("INSERT OR REPLACE INTO xbox_app (norm_title, product_id) VALUES (?, ?)");
-  const save = db.prepare(
-    `INSERT OR REPLACE INTO catalogue_price
-       (store, store_id, currency, final_cents, initial_cents, discount_percent, formatted, fetched_at)
-       VALUES ('xbox', ?, ?, ?, ?, ?, ?, ?)`,
-  );
-
-  // The swap is one transaction: a page rendered between the DELETE and the
-  // last insert would otherwise find no XBOX prices at all.
-  const [stored, priced] = replaceAll(db, () => {
-    db.exec("DELETE FROM xbox_app");
-    db.exec("DELETE FROM catalogue_price WHERE store = 'xbox'");
-
-    let stored = 0;
-    let priced = 0;
-    for (const [key, { id, price }] of byName) {
-      if (ambiguous.has(key)) continue;
-      app.run(key, id);
-      stored++;
-      const final = cents(price?.listPrice);
-      save.run(
-        id,
-        price?.currency ?? null,
-        final,
-        cents(price?.msrp),
-        // The service returns 19.999998 for a fifth off.
-        price?.discountPercentage > 0 ? Math.round(price.discountPercentage) : null,
-        final == null ? null : `A$${price.listPrice.toFixed(2)}`,
-        now,
-      );
-      if (final != null) priced++;
-    }
-    return [stored, priced];
-  });
-
-  return { products: byName.size, ambiguous: ambiguous.size, stored, priced };
+  return replaceCatalogue(db, "xbox", products);
 }

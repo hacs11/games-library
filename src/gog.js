@@ -1,6 +1,5 @@
-import { replaceAll } from "./db.js";
 import { saveCredential } from "./connection.js";
-import { addEditions, normaliseTitle } from "./match.js";
+import { replaceCatalogue } from "./sweep.js";
 
 // GOG Galaxy's own OAuth client. Publicly known and used by every third-party
 // GOG tool; there is no way to register your own.
@@ -89,13 +88,8 @@ const cents = (s) => {
 
 // Packs are included because GOG sells some base games as one — "Cyberpunk
 // 2077" is a pack of the game and its bonus content, not a game product.
-//
-// Like Steam's app list, a title claimed by more than one product is dropped —
-// GOG sells editions, bundles and soundtracks under names that collide, and
-// pricing the wrong one is worse than pricing nothing.
 export async function syncCatalogue(db, { pages = 100 } = {}) {
-  const byName = new Map();
-  const ambiguous = new Set();
+  const all = [];
 
   for (let page = 1; page <= pages; page++) {
     const res = await fetch(
@@ -106,54 +100,20 @@ export async function syncCatalogue(db, { pages = 100 } = {}) {
     const products = json.products ?? [];
     if (products.length === 0) break;
 
-    for (const p of products) {
-      const key = normaliseTitle(p.title ?? "");
-      if (!key) continue;
-      if (byName.has(key) && byName.get(key).id !== String(p.id)) ambiguous.add(key);
-      else byName.set(key, { id: String(p.id), price: p.price });
+    for (const { id, title, price } of products) {
+      all.push({
+        id: String(id),
+        title,
+        price: {
+          currency: price?.finalMoney?.currency,
+          final_cents: cents(price?.finalMoney?.amount),
+          initial_cents: cents(price?.baseMoney?.amount),
+          discount_percent: percent(price?.discount),
+          formatted: price?.final ? `A${price.final}` : null,
+        },
+      });
     }
     if (page >= (json.pages ?? 1)) break;
   }
-  addEditions(byName, ambiguous);
-
-  // A partial sweep must not erase what is already known, so the replace only
-  // happens once every page has been fetched.
-  if (byName.size === 0) throw new Error("GOG catalogue came back empty; keeping the previous one.");
-
-  const now = new Date().toISOString();
-  const app = db.prepare("INSERT OR REPLACE INTO gog_app (norm_title, product_id) VALUES (?, ?)");
-  const save = db.prepare(
-    `INSERT OR REPLACE INTO catalogue_price
-       (store, store_id, currency, final_cents, initial_cents, discount_percent, formatted, fetched_at)
-       VALUES ('gog', ?, ?, ?, ?, ?, ?, ?)`,
-  );
-
-  // The swap is one transaction: a page rendered between the DELETE and the
-  // last insert would otherwise find no GOG prices at all.
-  const [stored, priced] = replaceAll(db, () => {
-    db.exec("DELETE FROM gog_app");
-    db.exec("DELETE FROM catalogue_price WHERE store = 'gog'");
-
-    let stored = 0;
-    let priced = 0;
-    for (const [key, { id, price }] of byName) {
-      if (ambiguous.has(key)) continue;
-      app.run(key, id);
-      stored++;
-      const final = cents(price?.finalMoney?.amount);
-      save.run(
-        id,
-        price?.finalMoney?.currency ?? null,
-        final,
-        cents(price?.baseMoney?.amount),
-        percent(price?.discount),
-        price?.final ? `A${price.final}` : null,
-        now,
-      );
-      if (final != null) priced++;
-    }
-    return [stored, priced];
-  });
-
-  return { products: byName.size, ambiguous: ambiguous.size, stored, priced };
+  return replaceCatalogue(db, "gog", all);
 }

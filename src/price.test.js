@@ -218,7 +218,7 @@ const withXbox = async (db) => {
 test("Xbox prices come from the Play Anywhere catalogue, ambiguous titles excluded", async () => {
   const db = await seeded();
   const result = await withXbox(db);
-  assert.deepEqual(result, { products: 2, ambiguous: 1, stored: 1, priced: 1 });
+  assert.deepEqual(result, { ambiguous: 1, stored: 1 });
   assert.deepEqual(priceCounts(db).xbox, { priced: 1, onSale: 0 });
   assert.equal(priceCounts(db).titles, 1, "Hades is claimed by two products, so it is dropped");
 });

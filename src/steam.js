@@ -1,5 +1,5 @@
-import { addEditions, normaliseTitle } from "./match.js";
-import { replaceAll } from "./db.js";
+import { priceWriter, replaceCatalogue } from "./sweep.js";
+
 const OWNED = "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/";
 
 // Steam returns an empty `response` object — not an error — when the account's
@@ -83,14 +83,9 @@ export const pendingCount = (db) =>
   db.prepare(`SELECT count(*) c FROM (${PENDING})`).get().c;
 
 // Steam's catalogue, used to turn a GeForce NOW title into an appid so it can
-// be priced. Needs the API key. A title claimed by more than one app is
-// dropped: demos, editions and soundtracks share names, and pricing the wrong
-// one is worse than pricing nothing.
-export async function syncAppIds(db, credentials) {
-  const { api_key } = credentials;
-  const byName = new Map();
-  const ambiguous = new Set();
-
+// be priced. Needs the API key.
+export async function syncAppIds(db, { api_key }) {
+  const products = [];
   let last = 0;
   for (let page = 0; page < 40; page++) {
     const url = `https://api.steampowered.com/IStoreService/GetAppList/v1/?key=${encodeURIComponent(api_key)}&include_games=true&max_results=50000&last_appid=${last}`;
@@ -98,31 +93,11 @@ export async function syncAppIds(db, credentials) {
     if (!res.ok) throw new Error(`Steam app list returned ${res.status} ${res.statusText}`);
     const { response } = await res.json();
 
-    for (const app of response?.apps ?? []) {
-      const key = normaliseTitle(app.name ?? "");
-      if (!key) continue;
-      if (byName.has(key) && byName.get(key) !== String(app.appid)) ambiguous.add(key);
-      else byName.set(key, String(app.appid));
-    }
+    for (const app of response?.apps ?? []) products.push({ id: String(app.appid), title: app.name });
     if (!response?.have_more_results) break;
     last = response.last_appid;
   }
-  addEditions(byName, ambiguous);
-
-  const insert = db.prepare("INSERT OR REPLACE INTO steam_app (norm_title, appid) VALUES (?, ?)");
-  // One transaction: the whole of Steam is deleted and re-inserted here, and a
-  // Discover page rendered in the middle would find no prices and no scores.
-  const stored = replaceAll(db, () => {
-    db.exec("DELETE FROM steam_app");
-    let n = 0;
-    for (const [key, appid] of byName) {
-      if (ambiguous.has(key)) continue;
-      insert.run(key, appid);
-      n++;
-    }
-    return n;
-  });
-  return { apps: byName.size, ambiguous: ambiguous.size, stored };
+  return replaceCatalogue(db, "steam", products);
 }
 
 // appdetails takes 100 appids at a time when asked only for price, so the
@@ -138,13 +113,7 @@ export async function fetchPrices(db, { delay = 1200 } = {}) {
     .all()
     .map((r) => r.appid);
 
-  const save = db.prepare(
-    `INSERT OR REPLACE INTO catalogue_price
-       (store, store_id, currency, final_cents, initial_cents, discount_percent, formatted, fetched_at)
-       VALUES ('steam', ?, ?, ?, ?, ?, ?, ?)`,
-  );
-
-  const now = new Date().toISOString();
+  const save = priceWriter(db, "steam");
   let priced = 0;
   for (let i = 0; i < appids.length; i += 100) {
     const batch = appids.slice(i, i + 100);
@@ -160,15 +129,13 @@ export async function fetchPrices(db, { delay = 1200 } = {}) {
       const p = json?.[appid]?.data?.price_overview;
       // A free or unpriced app is recorded as a null price, not skipped, so it
       // is not re-asked on every refresh.
-      save.run(
-        appid,
-        p?.currency ?? null,
-        p?.final ?? null,
-        p?.initial ?? null,
-        p?.discount_percent ?? null,
-        p?.final_formatted ?? null,
-        now,
-      );
+      save(appid, p && {
+        currency: p.currency,
+        final_cents: p.final,
+        initial_cents: p.initial,
+        discount_percent: p.discount_percent,
+        formatted: p.final_formatted,
+      });
       if (p?.final != null) priced++;
     }
   }
