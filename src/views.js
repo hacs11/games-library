@@ -164,9 +164,11 @@ export const layout = (title, body, { path = "/", pending = 0, panel = "" } = {}
     box-shadow: var(--shadow-sm); overflow: hidden; display: grid; place-items: center;
   }
   .cover img { width: 100%; height: 100%; object-fit: cover; }
-  /* GeForce NOW's key art is square with the title across it, so a portrait
-     frame cuts the ends off the name. */
-  .cover.square { aspect-ratio: 1; }
+  /* GeForce NOW's key art is square with the title across it, so filling a
+     portrait frame cuts the ends off the name. It is shown whole instead, over
+     a blurred copy of itself, and every cover keeps the one shape. */
+  .cover img.whole { position: relative; object-fit: contain; }
+  .cover img.backdrop { position: absolute; inset: 0; filter: blur(18px) brightness(0.6); transform: scale(1.2); }
   .cover-mono { font-size: 30px; font-weight: 600; color: var(--color-neutral-700); }
   .cover-word { position: absolute; bottom: 7px; left: 8px; font-size: 9px; letter-spacing: 0.09em; text-transform: uppercase; color: var(--color-neutral-800); }
   .gfn-badge {
@@ -392,14 +394,23 @@ const initials = (t) =>
     .join("")
     .toUpperCase() || "?";
 
+// IGDB's covers are portrait and GeForce NOW's are square. The URL says which,
+// so it needs no size stored beside it. The backdrop is the same file, so it
+// costs no second download.
+const SQUARE_ART = "https://img.nvidiagrid.net/";
+const coverImage = (url) => {
+  const img = (cls) => `<img${cls && ` class="${cls}"`} src="${esc(url)}" alt="" loading="lazy">`;
+  return url.startsWith(SQUARE_ART) ? img("backdrop") + img("whole") : img("");
+};
+
 // Real art where we have it; the monogram tile is the fallback the design asks
 // for in place of an empty grey box.
 const coverArt = (g, cls = "cover", mono = 30) =>
   `<div class="${cls}">${
     g.cover_url
-      ? `<img src="${esc(g.cover_url)}" alt="" loading="lazy">`
+      ? coverImage(g.cover_url)
       : `<span class="cover-mono" style="font-size:${mono}px">${esc(initials(g.title))}</span>${
-          cls.startsWith("cover") ? `<span class="cover-word">cover</span>` : ""
+          cls === "cover" ? `<span class="cover-word">cover</span>` : ""
         }`
   }`;
 
@@ -550,7 +561,7 @@ export const detailPanel = (game, closeHref) => {
   <div class="panel-close"><a class="btn btn-secondary btn-icon" data-close data-keep-scroll href="${esc(closeHref)}" aria-label="Close">${icon("x", 15)}</a></div>
   <div class="cover" style="width:132px">${
     game.cover_url
-      ? `<img src="${esc(game.cover_url)}" alt="">`
+      ? coverImage(game.cover_url)
       : `<span class="cover-mono" style="font-size:26px">${esc(initials(game.title))}</span>`
   }</div>
   <h3>${esc(game.title)}</h3>
@@ -815,7 +826,7 @@ const ownedOn = (item) => item.owned_on.map((s) => STORE_NAMES[s] ?? s).join(" a
 const discoverTile = (g, filters) => `<div class="tile-wrap">
 ${ribbonForm(g, `/discover${qs(filters)}`)}
 <a class="tile" data-keep-scroll href="/discover${qs({ ...filters, title: g.norm_title })}">
-  ${coverArt(g, "cover square")}
+  ${coverArt(g)}
     ${g.rating != null ? `<span class="score-badge" style="right:auto;left:7px" title="Metacritic ${g.rating}">${g.rating}</span>` : ""}
     <span class="deal-stack">
       ${g.at_retail_low ? `<span class="low-badge" title="Cheapest retail price anywhere is at its all-time low — gg.deals does not say which store, so check it streams">ATL</span>` : ""}
@@ -903,9 +914,9 @@ export const discoverPanel = (item, closeHref) => {
 <a class="scrim" data-keep-scroll href="${esc(closeHref)}" aria-label="Close"></a>
 <aside class="panel" role="dialog" aria-modal="true" aria-label="${esc(item.title)}">
   <div class="panel-close"><a class="btn btn-secondary btn-icon" data-close data-keep-scroll href="${esc(closeHref)}" aria-label="Close">${icon("x", 15)}</a></div>
-  <div class="cover square" style="width:132px">${
+  <div class="cover" style="width:132px">${
     item.cover_url
-      ? `<img src="${esc(item.cover_url)}" alt="">`
+      ? coverImage(item.cover_url)
       : `<span class="cover-mono" style="font-size:26px">${esc(initials(item.title))}</span>`
   }</div>
   <h3>${esc(item.title)}</h3>

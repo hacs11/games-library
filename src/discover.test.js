@@ -7,7 +7,7 @@ import { syncGfn } from "./gfn.js";
 import { fetchMetacritic, pendingCount } from "./steam.js";
 import { syncStore } from "./sync.js";
 import { matchEntitlements } from "./match.js";
-import { detailPanel, discoverPage } from "./views.js";
+import { detailPanel, discoverPage, listPage } from "./views.js";
 
 const CLOUDGG = [
   { title: "Baldur's Gate 3", genres: ["ROLE_PLAYING"], variants: [{ id: "1", appStore: "STEAM" }, { id: "2", appStore: "GOG" }] },
@@ -245,4 +245,16 @@ test("a Game no Store reports playtime for is not called never played", () => {
   assert.doesNotMatch(panel(null), /played/);
   assert.match(panel(0), /Never played/);
   assert.match(panel(20), /20 min played/);
+});
+
+test("square GeForce NOW art is shown whole on both pages, and portrait art fills the frame", () => {
+  const square = "https://img.nvidiagrid.net/apps/a/KEY_ART.jpg";
+  const portrait = "https://images.igdb.com/igdb/image/upload/t_cover_big/co1.jpg";
+  const library = (cover_url) => listPage([{ id: 1, title: "X", stores: [], cover_url }], {}, {});
+  const discovered = (cover_url) =>
+    discoverPage([{ title: "X", norm_title: "x", stores: [], prices: [], owned_on: [], cover_url }], {}, 1);
+  for (const page of [library, discovered]) {
+    assert.match(page(square), /<div class="cover"><img class="backdrop"[^>]*><img class="whole"/);
+    assert.match(page(portrait), /<div class="cover"><img src=/);
+  }
 });
