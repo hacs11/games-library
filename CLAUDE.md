@@ -43,6 +43,8 @@ The filters must agree with each other, too. `picked()` narrows `best_discount`/
 
 **Price history** (`history.js`, drawn by `history-view.js`) is written by `priceWriter` in `sweep.js`, one row per change. It is the one price table that cannot be fetched again, so never rebuild it from a catalogue. An unanswered request must never reach `priceWriter`: a null there means "the Store has no price", and is recorded as one.
 
+**Discover covers** (`covers.js`) are IGDB's portrait art, fetched in the background when the catalogue gains titles, with GeForce NOW's square art as the fallback. A match needs a Steam appid or a single exact IGDB name: another game's cover is worse than a blurred one.
+
 **Migrations** are an array in `db.js` tracked by `PRAGMA user_version`. **Append only** — inserting in the middle means an existing database skips the new one and breaks at runtime.
 
 ## Store endpoints

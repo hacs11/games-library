@@ -1190,7 +1190,9 @@ ${connectCard({
   // IGDB's own credential row is never synced through syncStore; what dates
   // this card is the last score that was fetched.
   row: { ...by("igdb"), last_synced_at: ratings.fetched ?? by("igdb")?.last_synced_at },
-  counts: `${ratings.metacritic ?? 0} Metacritic · ${ratings.igdb ?? 0} IGDB aggregate`,
+  counts: `${ratings.metacritic ?? 0} Metacritic · ${ratings.igdb ?? 0} IGDB aggregate${
+    counts.covers?.titles ? ` · box art for ${count(counts.covers.tall)} of ${count(counts.covers.titles)} GeForce NOW titles` : ""
+  }`,
   action: running.ratings
     ? jobBar("ratings", running.ratings)
     : `<form class="inline" method="post" action="/ratings"><button class="btn btn-secondary" style="font-size:12px">${

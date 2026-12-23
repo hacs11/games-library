@@ -2,6 +2,7 @@ import { credential } from "./connection.js";
 import { fetchMetacritic, fetchPrices, pendingCount, syncAppIds } from "./steam.js";
 import { fetchMarketLows } from "./ggdeals.js";
 import { rateGames } from "./match.js";
+import { fetchCovers, pendingCovers } from "./covers.js";
 import { criticScores } from "./igdb.js";
 import * as gog from "./gog.js";
 import * as xbox from "./xbox.js";
@@ -148,12 +149,29 @@ export const dueSources = (db, now = Date.now()) =>
     })
     .map((r) => r.source);
 
+// Covers for whatever the catalogue has gained since they were last fetched.
+// Nothing pending is the usual answer; after a failure they wait an hour, like
+// a price source, in case IGDB is down.
+let coversFailedAt = -Infinity;
+export function refreshCovers(db, now = Date.now()) {
+  if (!credential(db, "igdb")?.data?.client_id || now - coversFailedAt < HOUR || pendingCovers(db, now).length === 0) return;
+  return start("covers", [["Fetching Discover covers", async () => {
+    try {
+      await fetchCovers(db);
+    } catch (err) {
+      coversFailedAt = now;
+      throw err;
+    }
+  }]]);
+}
+
 // Looks often and acts rarely: a Mac that slept through the hour catches up
 // soon after it wakes, which one 24-hour timer would not.
 export function refreshDaily(db, every = 10 * 60_000) {
   const check = () => {
     const due = dueSources(db);
     if (due.length > 0) refreshPrices(db, due);
+    refreshCovers(db);
   };
   check();
   return setInterval(check, every);
