@@ -210,6 +210,14 @@ const MIGRATIONS = [
       completed_at TEXT,
       error        TEXT
     )`),
+  // IGDB's portrait covers for the Discover catalogue. A null cover is a title
+  // that was asked about and has none to trust.
+  (db) =>
+    db.exec(`CREATE TABLE IF NOT EXISTS catalogue_cover (
+      norm_title TEXT PRIMARY KEY,
+      cover_url  TEXT,
+      asked_at   TEXT NOT NULL
+    )`),
 ];
 
 export function open(path = "data/library.db") {

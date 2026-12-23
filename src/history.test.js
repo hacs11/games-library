@@ -36,8 +36,7 @@ test("history starts from the prices an existing database already has", () => {
   try {
     old.exec(`DROP TABLE price_history; DROP TABLE price_refresh;
       INSERT INTO catalogue_price (store, store_id, currency, final_cents, fetched_at) VALUES ('steam', '1', 'AUD', 500, '2026-12-01'), ('steam', '2', NULL, NULL, '2026-12-01')`);
-    const { user_version } = old.prepare("PRAGMA user_version").get();
-    old.exec(`PRAGMA user_version = ${user_version - 2}`);
+    old.exec("PRAGMA user_version = 13"); // the last version without price_history
     old.close();
     const now = open(path);
     assert.deepEqual(rows(now), [["1", 500]]);

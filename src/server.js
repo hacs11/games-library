@@ -12,6 +12,7 @@ import { syncGfn } from "./gfn.js";
 import { confirmMatch, mergeGames, settleArrivals } from "./settle.js";
 import { pendingCount } from "./steam.js";
 import { failures, priceRefreshes, queue, refreshDaily, refreshPrices, refreshScores, running, start } from "./refresh.js";
+import { coverCounts } from "./covers.js";
 import { priceHistory } from "./history.js";
 import { discoverFilters, libraryFilters, qs } from "./page.js";
 import * as gog from "./gog.js";
@@ -116,11 +117,12 @@ const routes = {
         "Connect",
         connectPage(connections(db), pendingCount(db), ratingCounts(db), {
           running: running(),
-          failures: { prices: failures("prices"), ratings: failures("ratings") },
+          failures: { prices: failures("prices"), ratings: [...failures("ratings"), ...failures("covers")] },
           ...entitlementCounts(),
           gfn: db.prepare("SELECT count(*) c FROM gfn_entry").get().c,
           prices: priceCounts(db),
           refreshes: priceRefreshes(db),
+          covers: coverCounts(db),
         }),
         "/connect",
       ),

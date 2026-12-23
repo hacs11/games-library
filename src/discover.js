@@ -111,7 +111,7 @@ const OWNED_ELSEWHERE = `SELECT o.norm_title FROM game o
 // One row per catalogue title, for the grid and the panel alike.
 const titles = (extra = "") => `SELECT g.norm_title,
               min(g.title) AS title,
-              max(g.image_url) AS cover_url,
+              coalesce((SELECT c.cover_url FROM catalogue_cover c WHERE c.norm_title = g.norm_title), max(g.image_url)) AS cover_url,
               max(g.genres) AS genres,
               max(g.publisher) AS studio,
               group_concat(DISTINCT g.store) AS stores,

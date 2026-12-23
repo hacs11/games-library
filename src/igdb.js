@@ -95,7 +95,7 @@ export async function identify(db, store, uids) {
 // title up in IGDB's own catalogue. Only an unambiguous hit counts — if two
 // IGDB games share a normalised name, we cannot tell which you own, so the
 // Entitlement is left to title clustering instead of guessed at.
-export async function identifyByName(db, titles, normalise) {
+export async function identifyByName(db, titles, normalise, { aliases: useAliases = true } = {}) {
   const wanted = new Map(titles.map((t) => [normalise(t), t]));
   const found = await lookupNames(db, [...wanted.values()], wanted, normalise, "games", "id,name", (r) => r);
 
@@ -104,7 +104,7 @@ export async function identifyByName(db, titles, normalise) {
   // "Fallout 2". Without this, that copy never joins the Game its GOG and
   // Steam copies already share.
   const missing = [...wanted.entries()].filter(([key]) => !found.has(key));
-  if (missing.length > 0) {
+  if (useAliases && missing.length > 0) {
     const aliases = await lookupNames(
       db,
       missing.map(([, title]) => title),
