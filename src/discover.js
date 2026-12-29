@@ -50,6 +50,35 @@ const PRICE_JOINS = PRICED.map(
          LEFT JOIN catalogue_price ${store} ON ${store}.store = '${store}' AND ${store}.store_id = ${store}_id.${id}`,
 ).join("\n         ");
 
+// The operating systems each Store's product installs on, held to the same two
+// rules as its price: only a Store GeForce NOW lists the title under (the
+// joins), and only the one a Store filter names (docs/adr/0008). Epic publishes
+// nothing for a game you do not own, so its row has no columns here. The Xbox
+// catalogue is Play Anywhere only, so being in it is the answer.
+const SYSTEM_COLUMNS = `max(steam_os.windows) AS steam_windows, max(steam_os.mac) AS steam_mac,
+              max(gog_os.windows) AS gog_windows, max(gog_os.mac) AS gog_mac,
+              max(xbox_id.product_id IS NOT NULL) AS xbox_windows`;
+
+// GeForce NOW's own appid covers a title the Steam resolver dropped as
+// ambiguous, as it does for the Market Low. It is a Steam listing by itself, so
+// it needs no sells().
+const SYSTEM_JOINS = `LEFT JOIN store_system steam_os ON steam_os.store = 'steam' AND steam_os.store_id = coalesce(steam_id.appid, mn.steam_appid)
+         LEFT JOIN store_system gog_os ON gog_os.store = 'gog' AND gog_os.store_id = gog_id.product_id`;
+
+const systemsOf = (r) => ({
+  ...(r.steam_windows != null && { steam: { windows: r.steam_windows, mac: r.steam_mac } }),
+  ...(r.gog_windows != null && { gog: { windows: r.gog_windows, mac: r.gog_mac } }),
+  ...(r.xbox_windows && { xbox: { windows: 1, mac: 0 } }),
+});
+
+// Whether a title answers the operating system filter. Unknown is no Store
+// having said; one Store that has is enough to know something.
+const runsOn = (t, os, store) => {
+  if (!os) return true;
+  const said = Object.entries(t.systems).filter(([s]) => !store || s === store.toLowerCase());
+  return os === "unknown" ? said.length === 0 : said.some(([, systems]) => systems[os]);
+};
+
 // Metacritic's score for the Steam listing, reused for the catalogue. Unlike a
 // price this is NOT gated by sells(): a review score is a property of the Game,
 // not of the Store you would buy it from, so the Steam score stands even for a
@@ -120,12 +149,14 @@ const titles = (extra = "") => `SELECT g.norm_title,
                 WHERE o.norm_title = g.norm_title AND o.is_game = 1) AS owned_on,
               ${PRICE_COLUMNS},
               ${RATING_COLUMNS},
+              ${SYSTEM_COLUMNS},
               ${extra}
               ${AT_RETAIL_LOW}
          FROM gfn_entry g
          ${PRICE_JOINS}
          ${RATING_JOIN}
-         ${MARKET_JOIN}`;
+         ${MARKET_JOIN}
+         ${SYSTEM_JOINS}`;
 
 function readable(r) {
   return {
@@ -134,6 +165,7 @@ function readable(r) {
     prices: PRICED.map(({ store }) => ({
       store, formatted: r[`${store}_price`], discount: r[`${store}_discount`], cents: r[`${store}_cents`],
     })).filter((p) => p.formatted),
+    systems: systemsOf(r),
     // Deliberately its own field and not a member of `prices`: nothing that
     // renders a store row may reach it (docs/adr/0006).
     market:
@@ -176,8 +208,8 @@ const show = (all, views) => {
 //
 // The NVIDIA appid rows are excluded: they are a Steam-only supplement to the
 // same catalogue and would double every Steam entry.
-export function discover(db, { q = "", store = "", sort = "", genre = "", studio = "", minScore = 0, minDiscount = 0, maxPrice = 0, ...views } = {}, limit = 0) {
-  const all = db
+export function discover(db, { q = "", store = "", os = "", sort = "", genre = "", studio = "", minScore = 0, minDiscount = 0, maxPrice = 0, ...views } = {}, limit = 0) {
+  const everySystem = db
     .prepare(
       `${titles()}
         WHERE g.steam_appid IS NULL
@@ -199,10 +231,14 @@ export function discover(db, { q = "", store = "", sort = "", genre = "", studio
     // on these too are about that Store. An unpriced title is under no price.
     .filter((t) => (!minDiscount || t.best_discount >= minDiscount) && (!maxPrice || (t.best_price !== null && t.best_price <= maxPrice * 100)));
 
+  const all = everySystem.filter((t) => runsOn(t, os, store));
   const matching = show(all, views);
   return {
     titles: limit > 0 ? matching.slice(0, limit) : matching,
     total: matching.length,
+    // Left out of a Windows or Mac list because nobody has said, not because
+    // they do not run there.
+    unknown: show(everySystem.filter((t) => runsOn(t, "unknown", store)), views).length,
     tallies: {
       all: show(all, {}).length,
       ...Object.fromEntries(Object.keys(VIEWS).map((view) => [view, show(all, { [view]: true }).length])),

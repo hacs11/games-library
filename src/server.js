@@ -85,6 +85,7 @@ const routes = {
       res,
       page("Library", listPage(listGames(db, filters, filters.limit ? 0 : 240), filters, {
         matching: countGames(db, filters),
+        unknown: filters.os ? countGames(db, { ...filters, os: "unknown" }) : 0,
         hidden: hiddenCount(db),
         stale: staleSources(db),
         genres: genreList(db),
@@ -117,7 +118,7 @@ const routes = {
         "Connect",
         connectPage(connections(db), pendingCount(db), ratingCounts(db), {
           running: running(),
-          failures: { prices: failures("prices"), ratings: [...failures("ratings"), ...failures("covers")] },
+          failures: { prices: failures("prices"), ratings: [...failures("ratings"), ...failures("covers"), ...failures("systems")] },
           ...entitlementCounts(),
           gfn: db.prepare("SELECT count(*) c FROM gfn_entry").get().c,
           prices: priceCounts(db),
@@ -136,10 +137,10 @@ const routes = {
     // back button closes it.
     const selected = p.get("title") ? cataloguePanel(p.get("title")) : null;
     if (req.headers["x-panel"]) return html(res, discoverPanel(selected, `/discover${qs(filters)}`));
-    const { titles, total, tallies } = discover(db, filters, filters.limit ? 0 : 200);
+    const { titles, total, unknown, tallies } = discover(db, filters, filters.limit ? 0 : 200);
     html(
       res,
-      page("Discover", discoverPage(titles, filters, total, tallies, genreList(db, "gfn_entry"), studioList(db, "gfn_entry")), "/discover", {
+      page("Discover", discoverPage(titles, filters, total, tallies, genreList(db, "gfn_entry"), studioList(db, "gfn_entry"), unknown), "/discover", {
         panel: discoverPanel(selected, `/discover${qs(filters)}`),
       }),
     );

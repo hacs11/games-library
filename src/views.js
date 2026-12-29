@@ -1,4 +1,5 @@
 import { AUTH_URL as GOG_AUTH_URL } from "./gog.js";
+import { SYSTEMS } from "./systems.js";
 import { AUTH_URL as EPIC_AUTH_URL } from "./epic.js";
 import { qs } from "./page.js";
 import { historySection } from "./history-view.js";
@@ -447,6 +448,25 @@ const studioFilter = (studios, value = "") => `
   <input class="input" name="studio" list="studios" placeholder="Any studio" style="min-width:150px" value="${esc(value)}">
   <datalist id="studios">${studios.map((n) => `<option value="${esc(n)}">`).join("")}</datalist>`;
 
+const systemFilter = (value = "") => `<select class="input" name="os" aria-label="Operating system" style="min-width:140px">
+    <option value="">Windows or Mac</option>
+    ${Object.entries({ ...SYSTEMS, unknown: "System not known" })
+      .map(([v, l]) => `<option value="${v}"${value === v ? " selected" : ""}>${l}</option>`)
+      .join("")}
+  </select>`;
+
+// A Game no Store has described is not one that will not run, so a Windows or
+// Mac list says how many it had to leave out and where they are.
+const systemsUnknown = (path, filters, unknown, keep = {}) =>
+  SYSTEMS[filters.os] && unknown > 0
+    ? `<p class="muted" style="font-size:12px;margin:0 0 16px">${count(unknown)} more ${unknown === 1 ? "title isn't" : "titles aren't"} shown because no store has said what ${unknown === 1 ? "it runs" : "they run"} on. <a href="${path}${qs({ ...filters, ...keep, os: "unknown", limit: "" })}">See ${unknown === 1 ? "it" : "them"}</a></p>`
+    : "";
+
+const runsOn = (systems) =>
+  systems?.windows == null
+    ? "System not known"
+    : Object.entries(SYSTEMS).filter(([key]) => systems[key]).map(([, name]) => name).join(" and ");
+
 // Every filter's default is "unset", so clearing them is just the bare path.
 // `view` is a display preference, not a filter, and survives the reset; how
 // much of the list is shown is neither, and is not a reason to offer one.
@@ -454,7 +474,7 @@ const clearLink = (path, filters, keep = {}) =>
   qs({ ...filters, ...keep, view: "", limit: "" }) ? `<a class="gfn-toggle" href="${path}${qs(keep)}">Clear filters</a>` : "";
 
 export const listPage = (games, filters = {}, opts = {}) => {
-  const { hidden = 0, stale = [], genres = [], studios = [], total = 0, view = "grid", matching = 0 } = opts;
+  const { hidden = 0, stale = [], genres = [], studios = [], total = 0, view = "grid", matching = 0, unknown = 0 } = opts;
   return `
 ${staleBanner(stale)}
 ${title("Library", {
@@ -476,6 +496,7 @@ ${title("Library", {
       .map(([v, l]) => `<option value="${v}"${filters.store === v ? " selected" : ""}>${l}</option>`)
       .join("")}
   </select>
+  ${systemFilter(filters.os)}
   <select class="input" name="genre" style="min-width:140px">
     <option value="">All genres</option>
     ${genres.map((g) => `<option value="${esc(g)}"${filters.genre === g ? " selected" : ""}>${esc(g)}</option>`).join("")}
@@ -499,6 +520,7 @@ ${title("Library", {
   </span>
 </form>
 <hr class="rule-fade" style="margin-bottom:22px">
+${systemsUnknown("/", filters, unknown, { view })}
 ${
   games.length === 0
     ? `<p class="empty">No titles match those filters.</p>`
@@ -577,7 +599,7 @@ export const detailPanel = (game, closeHref) => {
     .map(
       (e) => `<div class="own-row">
     <span class="own-mark">${storeMark(e.store, 16)}</span>
-    <span style="font-size:13px">${esc(STORE_LABELS[e.store] ?? e.store)}</span>
+    <span style="font-size:13px">${esc(STORE_LABELS[e.store] ?? e.store)} <span class="muted">· ${runsOn(e)}</span></span>
     <span class="own-detail">${e.playtime_minutes ? esc(hours(e.playtime_minutes)) : "Purchased"}</span>
   </div>`,
     )
@@ -750,7 +772,7 @@ const stepFilter = (name, label, any, steps, value, text) => `<select class="inp
       .join("")}
   </select>`;
 
-export const discoverPage = (games, filters = {}, total = 0, tallies = {}, genres = [], studios = []) => `
+export const discoverPage = (games, filters = {}, total = 0, tallies = {}, genres = [], studios = [], unknown = 0) => `
 ${title("Discover", { count: `GeForce NOW · Australia · ${filters.elsewhere ? "owned on a store that does not stream it" : "not owned"}` })}
 <nav class="quick-views" aria-label="Quick views">
   ${quickView(filters, "", tallies.all ?? total, "Everything that streams")}
@@ -777,6 +799,7 @@ ${title("Discover", { count: `GeForce NOW · Australia · ${filters.elsewhere ? 
       )
       .join("")}
   </select>
+  ${systemFilter(filters.os)}
   <select class="input" name="genre" style="min-width:140px">
     <option value="">All genres</option>
     ${genres.map((g) => `<option value="${esc(g)}"${filters.genre === g ? " selected" : ""}>${esc(g)}</option>`).join("")}
@@ -805,6 +828,7 @@ ${title("Discover", { count: `GeForce NOW · Australia · ${filters.elsewhere ? 
   }</span>
 </div>
 <hr class="rule-fade" style="margin-bottom:22px">
+${systemsUnknown("/discover", filters, unknown)}
 ${
   games.length === 0
     ? `<p class="empty">No titles match those filters.</p>`
@@ -895,7 +919,7 @@ const storeRows = (item) =>
       const price = item.prices.find((p) => p.store === store);
       return `<div class="own-row">
     <span class="own-mark">${storeMark(store, 16)}</span>
-    <span style="font-size:13px">${esc(STORE_LABELS[store] ?? STORE_NAMES[store] ?? store)}</span>
+    <span style="font-size:13px">${esc(STORE_LABELS[store] ?? STORE_NAMES[store] ?? store)} <span class="muted">· ${runsOn(item.systems[store])}</span></span>
     <span class="own-detail" style="font-variant-numeric:tabular-nums">${
       price
         ? `${price.discount > 0 ? `<span style="color:var(--color-accent)">−${price.discount}%</span> ` : ""}${esc(price.formatted)}`

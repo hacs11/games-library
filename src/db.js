@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { ENTITLEMENT_SYSTEMS } from "./systems.js";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS store_credential (
@@ -218,6 +219,17 @@ const MIGRATIONS = [
       cover_url  TEXT,
       asked_at   TEXT NOT NULL
     )`),
+  // The operating systems each Store's product installs on (docs/adr/0008).
+  // Nulls are a product that was asked about and gave no answer.
+  (db) =>
+    db.exec(`CREATE TABLE IF NOT EXISTS store_system (
+      store    TEXT NOT NULL,
+      store_id TEXT NOT NULL,
+      windows  INTEGER,
+      mac      INTEGER,
+      asked_at TEXT NOT NULL,
+      PRIMARY KEY (store, store_id)
+    )`),
 ];
 
 export function open(path = "data/library.db") {
@@ -246,7 +258,7 @@ const SORTS = {
 
 // Rendering 614 covers inline makes a 560KB page on every navigation, so the
 // grid is capped and the count says so; ?limit=all renders everything.
-export function listGames(db, { q = "", store = "", gfn = false, all = false, genre = "", studio = "", sort = "", minScore = 0 } = {}, limit = 240) {
+export function listGames(db, { q = "", store = "", os = "", gfn = false, all = false, genre = "", studio = "", sort = "", minScore = 0 } = {}, limit = 240) {
   return db
     .prepare(
       `SELECT g.id,
@@ -266,6 +278,11 @@ export function listGames(db, { q = "", store = "", gfn = false, all = false, ge
         WHERE (:all = 1 OR g.is_game = 1)
           AND (:q = '' OR g.title LIKE '%' || :q || '%')
           AND (:store = '' OR EXISTS (SELECT 1 FROM entitlement s WHERE s.game_id = g.id AND s.store = :store))
+          AND (:os = '' OR (:os = 'unknown') = NOT EXISTS (
+                SELECT 1 FROM (${ENTITLEMENT_SYSTEMS}) s
+                 WHERE s.game_id = g.id
+                   AND (:store = '' OR s.store = :store)
+                   AND CASE :os WHEN 'windows' THEN s.windows = 1 WHEN 'mac' THEN s.mac = 1 ELSE s.windows IS NOT NULL END))
           AND (:genre = '' OR g.genres LIKE '%' || :genre || '%')
           AND (:studio = '' OR g.studio = :studio)
           AND (:minScore = 0 OR g.rating >= :minScore)
@@ -274,7 +291,7 @@ export function listGames(db, { q = "", store = "", gfn = false, all = false, ge
         ORDER BY ${SORTS[sort] ?? ""} g.title COLLATE NOCASE
         ${limit > 0 ? `LIMIT ${Number(limit)}` : ""}`,
     )
-    .all({ q, store, gfn: gfn ? 1 : 0, all: all ? 1 : 0, genre, studio, minScore: Number(minScore) || 0 })
+    .all({ q, store, os, gfn: gfn ? 1 : 0, all: all ? 1 : 0, genre, studio, minScore: Number(minScore) || 0 })
     .map((r) => ({
       ...r,
       streamable: !!r.streamable,
@@ -408,8 +425,9 @@ export function gameDetail(db, id) {
 
   game.entitlements = db
     .prepare(
-      `SELECT store, store_game_id, store_title, gfn_status, playtime_minutes
-         FROM entitlement WHERE game_id = ? ORDER BY store`,
+      `SELECT e.store, e.store_game_id, e.store_title, e.gfn_status, e.playtime_minutes, s.windows, s.mac
+         FROM entitlement e JOIN (${ENTITLEMENT_SYSTEMS}) s ON s.id = e.id
+        WHERE e.game_id = ? ORDER BY e.store`,
     )
     .all(Number(id));
   return game;

@@ -3,6 +3,7 @@ import { fetchMetacritic, fetchPrices, pendingCount, syncAppIds } from "./steam.
 import { fetchMarketLows } from "./ggdeals.js";
 import { rateGames } from "./match.js";
 import { fetchCovers, pendingCovers } from "./covers.js";
+import { fetchSteamSystems, pendingSystems } from "./systems.js";
 import { criticScores } from "./igdb.js";
 import * as gog from "./gog.js";
 import * as xbox from "./xbox.js";
@@ -165,6 +166,20 @@ export function refreshCovers(db, now = Date.now()) {
   }]]);
 }
 
+// The same for the operating systems of whatever Steam titles have been gained.
+let systemsFailedAt = -Infinity;
+export function refreshSystems(db, now = Date.now()) {
+  if (now - systemsFailedAt < HOUR || pendingSystems(db, now).length === 0) return;
+  return start("systems", [["Fetching Steam's operating systems", async () => {
+    try {
+      await fetchSteamSystems(db);
+    } catch (err) {
+      systemsFailedAt = now;
+      throw err;
+    }
+  }]]);
+}
+
 // Looks often and acts rarely: a Mac that slept through the hour catches up
 // soon after it wakes, which one 24-hour timer would not.
 export function refreshDaily(db, every = 10 * 60_000) {
@@ -172,6 +187,7 @@ export function refreshDaily(db, every = 10 * 60_000) {
     const due = dueSources(db);
     if (due.length > 0) refreshPrices(db, due);
     refreshCovers(db);
+    refreshSystems(db);
   };
   check();
   return setInterval(check, every);
