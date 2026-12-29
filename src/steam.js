@@ -103,7 +103,7 @@ export async function syncAppIds(db, { api_key }) {
 // Everything a panel can show a price history for: the whole GeForce NOW
 // catalogue and every Game you own. Your own Steam copies go by their appid,
 // which prices the ones whose title is claimed by two products.
-const PRICED_APPIDS = `SELECT a.appid FROM gfn_entry g JOIN steam_app a ON a.norm_title = g.norm_title
+export const PRICED_APPIDS = `SELECT a.appid FROM gfn_entry g JOIN steam_app a ON a.norm_title = g.norm_title
           UNION
          SELECT a.appid FROM game g JOIN steam_app a ON a.norm_title = g.norm_title WHERE g.is_game = 1
           UNION

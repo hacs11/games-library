@@ -1,4 +1,5 @@
 import { credential, failed, succeeded } from "./connection.js";
+import { systemWriter } from "./systems.js";
 import { settleArrivals } from "./settle.js";
 import { fetchOwnedGames as steam } from "./steam.js";
 import { fetchOwnedGames as gog } from "./gog.js";
@@ -41,7 +42,9 @@ async function sync(db, store, fetcher, cred) {
   // re-matches every unlocked row anyway. Clearing it first would drop those
   // Games from the Library for as long as IGDB takes to answer — and for good,
   // if the process dies in between.
+  const saveSystems = systemWriter(db, store);
   for (const e of entitlements) {
+    if (e.systems) saveSystems(e.store_game_id, e.systems);
     upsert.run(store, e.store_game_id, e.store_title, e.alt_id ?? null, e.playtime_minutes ?? null, now, now);
   }
 

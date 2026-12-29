@@ -1,3 +1,5 @@
+import { SYSTEMS } from "./systems.js";
+
 // What a page is showing lives in its URL. This is both halves of that — read
 // from a request, written back into a link — so a filter is declared once and
 // nothing on the page can forget to carry it.
@@ -8,8 +10,11 @@ const number = (v) => Number(v) || 0;
 // that dropped it would snap the list back to its first page.
 const limit = (v) => (v === "all" ? "all" : "");
 
-const LIBRARY = { q: text, store: text, genre: text, studio: text, sort: text, minScore: number, gfn: flag, all: flag, limit };
-const DISCOVER = { q: text, store: text, sale: flag, low: flag, watch: flag, elsewhere: flag, sort: text, genre: text, studio: text, minScore: number, minDiscount: number, maxPrice: number, limit };
+// An operating system, or "unknown" for the Games no Store has said it of.
+const system = (v) => (v === "unknown" || Object.hasOwn(SYSTEMS, v ?? "") ? v : "");
+
+const LIBRARY = { q: text, store: text, os: system, genre: text, studio: text, sort: text, minScore: number, gfn: flag, all: flag, limit };
+const DISCOVER = { q: text, store: text, os: system, sale: flag, low: flag, watch: flag, elsewhere: flag, sort: text, genre: text, studio: text, minScore: number, minDiscount: number, maxPrice: number, limit };
 
 const read = (shape) => (url) => {
   const p = new URL(url, "http://x").searchParams;

@@ -4,14 +4,14 @@ import { discoverFilters, libraryFilters, qs } from "./page.js";
 import { listPage } from "./views.js";
 
 test("a page's filters survive the round trip through its URL", () => {
-  const library = "/?q=half+life&store=steam&genre=Action&studio=Valve&sort=year&minScore=80&gfn=1&all=1&limit=all";
-  const discover = "/discover?q=x&store=GOG&sale=1&low=1&watch=1&elsewhere=1&sort=price&genre=RPG&studio=CDPR&minScore=75&minDiscount=50&maxPrice=10&limit=all";
+  const library = "/?q=half+life&store=steam&os=mac&genre=Action&studio=Valve&sort=year&minScore=80&gfn=1&all=1&limit=all";
+  const discover = "/discover?q=x&store=GOG&os=unknown&sale=1&low=1&watch=1&elsewhere=1&sort=price&genre=RPG&studio=CDPR&minScore=75&minDiscount=50&maxPrice=10&limit=all";
   assert.equal(`/${qs(libraryFilters(library))}`, library);
   assert.equal(`/discover${qs(discoverFilters(discover))}`, discover);
 });
 
 test("unset or nonsense filters leave the bare path", () => {
-  assert.equal(qs(libraryFilters("/?minScore=abc&limit=7&gfn=no&unknown=1")), "");
+  assert.equal(qs(libraryFilters("/?os=linux&minScore=abc&limit=7&gfn=no&unknown=1")), "");
 });
 
 test("opening a Game from a fully shown Library keeps it fully shown", () => {

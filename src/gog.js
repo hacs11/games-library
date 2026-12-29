@@ -1,5 +1,7 @@
 import { saveCredential } from "./connection.js";
+import { replaceAll } from "./db.js";
 import { replaceCatalogue } from "./sweep.js";
+import { systemWriter } from "./systems.js";
 
 // GOG Galaxy's own OAuth client. Publicly known and used by every third-party
 // GOG tool; there is no way to register your own.
@@ -48,6 +50,13 @@ async function accessToken(db, data) {
   return fresh.access_token;
 }
 
+// GOG spells these two ways: a map on what you own, a list in its catalogue.
+// Neither being named is GOG not saying, rather than a game that runs nowhere.
+const systems = (named, windows, mac) => {
+  const on = Array.isArray(named) ? Object.fromEntries(named.map((n) => [n, true])) : named;
+  return on?.[windows] || on?.[mac] ? { windows: on[windows], mac: on[mac] } : null;
+};
+
 export async function fetchOwnedGames(data, db) {
   const auth = { Authorization: `Bearer ${await accessToken(db, data)}` };
   const games = [];
@@ -61,7 +70,7 @@ export async function fetchOwnedGames(data, db) {
 
     const json = await res.json();
     for (const p of json.products ?? []) {
-      games.push({ store_game_id: String(p.id), store_title: p.title });
+      games.push({ store_game_id: String(p.id), store_title: p.title, systems: systems(p.worksOn, "Windows", "Mac") });
     }
     if (page >= (json.totalPages ?? 1)) return games;
   }
@@ -100,10 +109,11 @@ export async function syncCatalogue(db, { pages = 100 } = {}) {
     const products = json.products ?? [];
     if (products.length === 0) break;
 
-    for (const { id, title, price } of products) {
+    for (const { id, title, price, operatingSystems } of products) {
       all.push({
         id: String(id),
         title,
+        systems: systems(operatingSystems, "windows", "osx"),
         price: {
           currency: price?.finalMoney?.currency,
           final_cents: cents(price?.finalMoney?.amount),
@@ -115,5 +125,12 @@ export async function syncCatalogue(db, { pages = 100 } = {}) {
     }
     if (page >= (json.pages ?? 1)) break;
   }
-  return replaceCatalogue(db, "gog", all);
+  const stored = replaceCatalogue(db, "gog", all);
+  // Every product, not only the ones a title resolves to: an Entitlement goes
+  // by its product id.
+  replaceAll(db, () => {
+    const save = systemWriter(db, "gog");
+    for (const p of all) save(p.id, p.systems);
+  });
+  return stored;
 }

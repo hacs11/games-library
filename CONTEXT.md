@@ -48,6 +48,10 @@ _Avoid_: Best price, lowest price, deal
 What each Store has charged for a Game since this app began watching, one entry per change. It covers every Store that can be priced, whether or not GeForce NOW streams the Game from it (docs/adr/0007).
 _Avoid_: Price log, trend, chart
 
+**Operating System**:
+Windows or Mac: what a Store's own copy of a Game installs on. It belongs to the Store's product, so two Entitlements to one Game can differ, and a Store that has not said is unknown rather than a no. Streaming on a Mac through GeForce NOW does not count (docs/adr/0008).
+_Avoid_: Platform, OS version
+
 **Keyshop**:
 A reseller of game keys, priced by gg.deals separately from retail. A keyshop grants no Entitlement this library can read, so its price is shown labelled and on its own.
 _Avoid_: Grey market, third-party store, reseller store

@@ -65,6 +65,14 @@ const get = async (url, access) => {
 
 const chunk = (xs, n) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
+// Each release names the systems it is built for. Every asset here came from the
+// Windows list, so Windows is a yes whatever a release says; Mac is only known
+// where there is a release to read.
+const systems = (releases = []) => {
+  const named = releases.flatMap((r) => r.platform ?? []);
+  return named.length > 0 ? { windows: true, mac: named.includes("Mac") } : null;
+};
+
 export async function fetchOwnedGames(data, db) {
   const access = await accessToken(db, data);
 
@@ -99,6 +107,7 @@ export async function fetchOwnedGames(data, db) {
           store_game_id: item.catalogItemId,
           alt_id: namespace,
           store_title: meta.title,
+          systems: systems(meta.releaseInfo),
         });
       }
     }
