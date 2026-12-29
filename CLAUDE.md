@@ -54,8 +54,8 @@ Every one of these was verified against the live service before being written do
 
 | Store | What works |
 |---|---|
-| Steam | `IStoreService/GetAppList` for ids, `appdetails?filters=price_overview` 100 appids at a time. Metacritic is one appid per request and rate limited to ~200 per 5 min, so misses are remembered permanently. |
-| GOG | `catalog.gog.com/v1/catalog`, unauthenticated, 100/page. Galaxy's own public OAuth client for owned games. |
+| Steam | `IStoreService/GetAppList` for ids, `appdetails?filters=price_overview` 100 appids at a time. Metacritic is one appid per request and rate limited to ~200 per 5 min, so misses are remembered permanently. Operating systems come from `IStoreBrowseService/GetItems` with `include_platforms`: no key, 100 appids at a time, false values left out. |
+| GOG | `catalog.gog.com/v1/catalog`, unauthenticated, 100/page, `operatingSystems` included (`osx` is Mac). Galaxy's own public OAuth client for owned games. |
 | Xbox | `emerald.xboxservices.com/xboxcomfd/browse`, unauthenticated, 25/page. `Filters` must be **base64 of the JSON filter map** (the `PlayWith=XboxPlayAnywhere` in the page URL returns a 500), an **MS-CV header is mandatory** but never validated, and discounts arrive as `19.999998`. |
 | Epic | Owned games only. Prices are unreachable: `store.epicgames.com/graphql` and the browse page are both **Cloudflare 403** to anything but a real browser, and the authenticated catalog service returns a list price with **no discount field anywhere**. ADR-0005 has the full table of what was tried. |
 | GeForce NOW | Pentanet's `cloud.gg/api/games/list/{page}/{size}` — **zero-indexed**, page 1 silently drops the first 100 games. NVIDIA's static list is not a complete catalogue and is fetched only for the Steam appids it carries. |

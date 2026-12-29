@@ -58,7 +58,7 @@ export async function fetchSteamSystems(db, { delay = 1200 } = {}) {
     const items = (await res.json())?.response?.store_items;
     // An empty answer is Steam not answering, not a hundred delisted games.
     if (!items?.length) throw new Error("Steam store items came back empty");
-    const said = new Map(items.map((item) => [String(item.appid ?? item.id), item.platforms]));
+    const said = new Map(items.map((item) => [String(item.id), item.platforms]));
     for (const appid of batch) {
       const p = said.get(appid);
       // Steam leaves out what is false, so neither being true is no answer.
